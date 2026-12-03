@@ -3,154 +3,194 @@
 Deploy the production build via the Contabo storage manager API.
 
 Usage:
-  1. Build: npm run build
-  2. export DEPLOY_TOKEN="..."   # required — see docs/DEPLOY.md
-  3. python deploy.py
+  1. npm run release:validate          # builds dist/ and dist/version.json
+  2. export DEPLOY_TOKEN="..."         # required, see docs/DEPLOY.md
+  3. python3 deploy.py --target test --preview
+
+Every deploy uploads the complete artifact with the server's force flag. Both
+this script and the storage manager used to skip files whose size matched the
+remote copy, which left changed same-length files stale.
 
 Requirements:
   pip install requests
 """
 
+import argparse
+import hashlib
 import io
+import json
 import os
+import re
 import sys
 import zipfile
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
-import requests
-
-# ============================================================
-# PER-PROJECT CONFIGURATION (non-secret defaults only)
-# ============================================================
 PROJECT_NAME: str = os.environ.get('DEPLOY_PROJECT_NAME', 'dog-dash')
 BUILD_DIR: str = os.environ.get('DEPLOY_BUILD_DIR', 'dist')
 CONTABO_BASE_URL: str = os.environ.get('DEPLOY_CONTABO_URL', 'https://storage.noahcohn.com')
-DEPLOY_FOLDER: str = os.environ.get('DEPLOY_FOLDER', '')
 
-# Required secret — never commit tokens to the repository.
-DEPLOY_TOKEN: Optional[str] = os.environ.get('DEPLOY_TOKEN')
-# ============================================================
+# Public web root for each storage-manager target_site. `prod` has no confirmed URL.
+SITE_URLS = {
+    'test': 'https://test.1ink.us',
+    'go': 'https://go.1ink.us',
+    'prod': None,
+}
 
+# Directory-index name the web host prefers over index.html (docs/DEPLOY.md).
+HOST_INDEX_ALIAS = '1ink.1ink'
 
-
-def fetch_remote_sizes(target_folder, target_site="test"):
-    """Ask the VPS for {rel_path: bytes} already on the deploy target."""
-    base = CONTABO_BASE_URL.rstrip("/")
-    url = f"{base}/api/deploy/{PROJECT_NAME}/sizes"
-    headers = {}
-    token = globals().get("DEPLOY_TOKEN")
-    if token:
-        headers["X-Deploy-Token"] = token
-    params = {"target_site": target_site or "test"}
-    if target_folder:
-        params["target_folder"] = target_folder
-    try:
-        response = requests.get(url, params=params, headers=headers, timeout=60)
-        if response.status_code == 200:
-            files = response.json().get("files") or {}
-            print(f"Remote size map: {len(files)} file(s)")
-            return {str(k).replace("\\", "/"): int(v) for k, v in files.items()}
-        print(f"  ! sizes HTTP {response.status_code}; uploading all files")
-    except Exception as exc:
-        print(f"  ! Could not fetch remote sizes ({exc}); uploading all files")
-    return {}
+# The storage manager silently strips other characters from path components.
+SAFE_COMPONENT = re.compile(r'^[A-Za-z0-9._-]+$')
 
 
-def build_zip(build_path: Path, skip_sizes=None) -> bytes:
-    """Zip the contents of build_path into an in-memory archive."""
+class DeployError(Exception):
+    pass
+
+
+def check_artifact(build_path: Path, allow_dirty: bool) -> dict:
+    """Require that dist/ is exactly what version.json describes."""
+    manifest_path = build_path / 'version.json'
+    if not manifest_path.is_file():
+        raise DeployError(f'{manifest_path} is missing; run `npm run build` first.')
+    manifest = json.loads(manifest_path.read_text())
+
+    actual = {
+        f.relative_to(build_path).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest()
+        for f in build_path.rglob('*') if f.is_file() and f != manifest_path
+    }
+    expected = {rel: info['sha256'] for rel, info in manifest['files'].items()}
+    if actual != expected:
+        changed = sorted(k for k in actual.keys() | expected.keys() if actual.get(k) != expected.get(k))
+        raise DeployError(f'{build_path} changed since it was built: {", ".join(changed[:5])}')
+
+    if manifest.get('dirty') and not allow_dirty:
+        raise DeployError('Artifact was built from a dirty tree. Commit and rebuild, or pass --allow-dirty.')
+    return manifest
+
+
+def artifact_entries(build_path: Path) -> List[tuple]:
+    """(archive name, source file) pairs, in upload order.
+
+    The server writes entries in archive order, so everything the entry page
+    references lands first and the entry page itself lands last.
+    """
+    files = {f.relative_to(build_path).as_posix(): f for f in build_path.rglob('*') if f.is_file()}
+    if 'index.html' not in files:
+        raise DeployError(f'{build_path}/index.html is missing.')
+    for name in files:
+        if not all(SAFE_COMPONENT.match(part) for part in name.split('/')):
+            raise DeployError(f'Unsafe file name for the storage manager: {name!r}')
+
+    last = ('version.json', 'index.html')
+    ordered = [(name, files[name]) for name in sorted(files) if name not in last]
+    if 'version.json' in files:
+        ordered.append(('version.json', files['version.json']))
+    ordered.append(('index.html', files['index.html']))
+    ordered.append((HOST_INDEX_ALIAS, files['index.html']))
+    return ordered
+
+
+def build_zip(entries: List[tuple]) -> bytes:
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for file in sorted(build_path.rglob("*")):
-            if file.is_dir():
-                continue
-            rel = file.relative_to(build_path)
-            parts = rel.parts
-            if any(p in (".git", "node_modules", "__pycache__") for p in parts):
-                continue
-            rel_s = str(rel).replace("\\", "/")
-            local_size = file.stat().st_size
-            if (skip_sizes or {}).get(rel_s) == local_size:
-                print(f"  = {rel} ({local_size} bytes, unchanged)")
-                continue
-            zf.write(file, rel_s)
-            print(f"  + {rel}")
+    with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, source in entries:
+            zf.writestr(name, source.read_bytes())
     return buf.getvalue()
 
 
-def deploy_bundle(build_path: Path) -> bool:
-    """Zip the build and upload it as a single bundle."""
-    if not DEPLOY_TOKEN:
-        print("Error: DEPLOY_TOKEN is required. See docs/DEPLOY.md.")
-        return False
+def upload(build_path: Path, target: str, folder: str, token: str, post=None) -> dict:
+    """Upload the whole artifact and require the server to confirm every file."""
+    if post is None:
+        import requests
+        post = requests.post
 
-    target_folder = DEPLOY_FOLDER or PROJECT_NAME
-    url = f"{CONTABO_BASE_URL}/api/deploy/{PROJECT_NAME}/bundle"
-    headers = {"X-Deploy-Token": DEPLOY_TOKEN}
+    entries = artifact_entries(build_path)
+    response = post(
+        f'{CONTABO_BASE_URL.rstrip("/")}/api/deploy/{PROJECT_NAME}/zip',
+        files={'archive': ('build.zip', build_zip(entries), 'application/zip')},
+        data={'target_folder': folder, 'target_site': target, 'force': '1'},
+        headers={'X-Deploy-Token': token},
+        timeout=600,
+    )
+    if response.status_code != 200:
+        raise DeployError(f'Upload failed: HTTP {response.status_code}: {response.text[:400]}')
 
-    print("Building zip archive...")
-    target_folder_for_sizes = globals().get("DEPLOY_FOLDER") or globals().get("TARGET_FOLDER") or PROJECT_NAME
-    if "target_folder" in locals() and target_folder:
-        target_folder_for_sizes = target_folder
-    target_site_for_sizes = globals().get("DEPLOY_TARGET", "test")
-    print("Checking remote file sizes...")
-    skip_sizes = fetch_remote_sizes(target_folder_for_sizes, target_site_for_sizes)
-    zip_bytes = build_zip(build_path, skip_sizes)
-    print(f"Archive size: {len(zip_bytes) / 1024:.1f} KB\n")
-
-    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as _zf:
-        if not _zf.namelist():
-            print("All files identical in size on the target; nothing to upload.")
-            return True
-
-    print("Uploading bundle...")
-    try:
-        response = requests.post(
-            url,
-            files={"bundle": ("build.zip", zip_bytes, "application/zip")},
-            data={"target_folder": target_folder},
-            headers=headers,
-            timeout=300,
-        )
-    except Exception as exc:
-        print(f"  \u2717 Upload exception: {exc}")
-        return False
-
-    if response.status_code == 200:
-        data = response.json()
-        print(f"  \u2713 {data.get('uploaded', 0)} files uploaded")
-        if data.get("failed"):
-            print("  Failures:")
-            for f in data["failed"]:
-                print(f"    \u2717 {f['path']}: {f['error']}")
-        return not data.get("failed")
-    else:
-        print(f"  \u2717 {response.status_code}: {response.text[:400]}")
-        return False
+    result = response.json()
+    problems = []
+    if result.get('failed'):
+        problems.append(f'failed: {result["failed"]}')
+    if result.get('target_site') != target:
+        problems.append(f'server used target_site={result.get("target_site")!r}')
+    if result.get('target_prefix') != folder:
+        problems.append(f'server used target_prefix={result.get("target_prefix")!r}')
+    if result.get('skipped'):
+        problems.append(f'server skipped {result["skipped"]} file(s)')
+    if result.get('uploaded') != len(entries):
+        problems.append(f'server uploaded {result.get("uploaded")} of {len(entries)}')
+    if problems:
+        raise DeployError('Upload incomplete: ' + '; '.join(problems))
+    return result
 
 
-def main():
-    print(f"\n=== Deploying '{PROJECT_NAME}' via Contabo storage API ===\n")
+def public_url(target: str, folder: str) -> Optional[str]:
+    root = SITE_URLS[target]
+    return f'{root}/{folder}/' if root else None
 
+
+def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description='Deploy dist/ through the storage manager.')
+    parser.add_argument('--target', choices=sorted(SITE_URLS), default=os.environ.get('DEPLOY_TARGET') or None,
+                        help='target site (or DEPLOY_TARGET); there is no default')
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument('--folder', help='remote folder (default: DEPLOY_FOLDER or the project name)')
+    where.add_argument('--preview', action='store_true',
+                       help='use <project>/preview/<short sha>, leaving the main folder untouched')
+    parser.add_argument('--production', action='store_true', help='required for --target go or prod')
+    parser.add_argument('--allow-dirty', action='store_true', help='deploy a build from uncommitted source')
+    parser.add_argument('--dry-run', action='store_true', help='show what would be uploaded, then stop')
+    args = parser.parse_args(argv)
+    if args.target not in SITE_URLS:
+        parser.error('choose a target with --target test|go|prod (or DEPLOY_TARGET)')
+    if args.target != 'test' and not args.production:
+        parser.error(f'--target {args.target} is a production site; add --production to confirm')
+    return args
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = parse_args(argv)
     build_path = Path(BUILD_DIR)
-    if not build_path.exists() or not build_path.is_dir():
-        print(f"ERROR: Build directory '{BUILD_DIR}/' does not exist.")
-        print("Please run your build command first (e.g. `npm run build`).")
-        sys.exit(1)
-
     try:
-        health = requests.get(f"{CONTABO_BASE_URL}/api/deploy/health", timeout=10)
-        if health.status_code == 200:
-            print(f"Deploy service: {health.json().get('status', 'unknown')}")
-    except Exception:
-        print(f"Warning: Could not contact {CONTABO_BASE_URL} (continuing anyway).")
+        manifest = check_artifact(build_path, args.allow_dirty)
+        if args.preview:
+            if not manifest.get('commit'):
+                raise DeployError('--preview needs a git commit in version.json.')
+            folder = f'{PROJECT_NAME}/preview/{manifest["commit"][:12]}'
+        else:
+            folder = (args.folder or os.environ.get('DEPLOY_FOLDER') or PROJECT_NAME).strip('/')
 
-    print()
-    success = deploy_bundle(build_path)
+        entries = artifact_entries(build_path)
+        url = public_url(args.target, folder)
+        print(f'commit : {manifest.get("commit")}{" (dirty)" if manifest.get("dirty") else ""}')
+        print(f'target : {args.target}:{folder}')
+        print(f'url    : {url or "(no known public URL for this target)"}')
+        print(f'files  : {len(entries)} (complete artifact, forced)')
+        if args.dry_run:
+            return 0
 
-    print(f"\n=== {'Deployment complete' if success else 'Deployment finished with errors'} ===")
-    sys.exit(0 if success else 1)
+        token = os.environ.get('DEPLOY_TOKEN')
+        if not token:
+            raise DeployError('DEPLOY_TOKEN is required. See docs/DEPLOY.md.')
+        result = upload(build_path, args.target, folder, token)
+    except DeployError as error:
+        print(f'ERROR: {error}', file=sys.stderr)
+        return 1
+
+    print(f'uploaded {result["uploaded"]} files. Upload success is not verification; now run:')
+    if url:
+        print(f'  npm run verify:deploy -- --url {url}')
+    return 0
 
 
-if __name__ == "__main__":
-    main()
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,4 +1,30 @@
-import { defineConfig } from 'vite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
+
+/**
+ * Guards the packaged WASM: the AssemblyScript binary must be present, and a
+ * research C++ binary left in public/build/ stays out of the artifact unless
+ * VITE_CPP_WASM=true asked for it.
+ */
+function releaseWasm(): Plugin {
+    let outDir = 'dist';
+    let keepCpp = false;
+    return {
+        name: 'release-wasm',
+        apply: 'build',
+        configResolved(config) {
+            outDir = path.resolve(config.root, config.build.outDir);
+            keepCpp = config.env.VITE_CPP_WASM === 'true';
+        },
+        closeBundle() {
+            if (!fs.existsSync(path.join(outDir, 'build/optimized.wasm'))) {
+                throw new Error('build/optimized.wasm is missing from the artifact; run npm run build');
+            }
+            if (!keepCpp) fs.rmSync(path.join(outDir, 'build/game_cpp.wasm'), { force: true });
+        },
+    };
+}
 
 export default defineConfig({
     root: '.',
@@ -6,6 +32,7 @@ export default defineConfig({
     // (absolute /assets/* 404s when the build is served from a subpath).
     base: './',
     publicDir: 'public',
+    plugins: [releaseWasm()],
     build: {
         target: 'es2022',
         rollupOptions: {

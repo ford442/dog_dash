@@ -5,6 +5,16 @@ node_modules/
 dist/
 emsdk
 
+# AssemblyScript outputs: always regenerated (predev / prebuild / pretest:*)
+build/optimized.wasm
+build/optimized.wasm.map
+build/optimized.wat
+public/build/optimized.wasm
+public/build/optimized.wasm.map
+
+# Python
+__pycache__/
+
 # C++ WASM build artifacts
 cpp/build/
 cpp/build_native/

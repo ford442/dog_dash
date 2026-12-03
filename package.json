@@ -7,16 +7,20 @@
     "dev": "vite",
     "prebuild": "node tools/check_braces.cjs && npm run build:wasm && npm run copy:wasm",
     "build": "vite build",
+    "postbuild": "node scripts/write-version.mjs",
+    "release:validate": "node scripts/assert-release-env.mjs && npm run typecheck && npm run check && npm run test:deploy && npm run build",
+    "test:deploy": "python3 -B -m unittest discover -s tests/deploy",
+    "verify:deploy": "node scripts/verify-deploy.mjs",
     "preview": "vite preview",
-    "build:wasm": "asc assembly/index.ts -o build/optimized.wasm -t build/optimized.wat --sourceMap --initialMemory 8 --maximumMemory 256 --optimize --enable simd",
+    "build:wasm": "node scripts/clean-wasm.mjs && asc assembly/index.ts -o build/optimized.wasm -t build/optimized.wat --sourceMap --initialMemory 8 --maximumMemory 256 --optimize --enable simd",
     "pretest:unit": "npm run build:wasm && npm run copy:wasm",
     "pretest:replay": "npm run build:wasm && npm run copy:wasm",
-    "copy:wasm": "node -e \"const fs=require('fs'); fs.mkdirSync('public/build', { recursive: true }); ['optimized.wasm','optimized.wasm.map'].forEach(f => { const src = 'build/' + f; const dest = 'public/build/' + f; if (fs.existsSync(src)) fs.copyFileSync(src, dest); });\"",
+    "copy:wasm": "node scripts/copy-wasm.mjs",
     "build:cpp-wasm": "bash cpp/build.sh --release",
     "build:cpp-wasm:debug": "bash cpp/build.sh",
     "build:cpp-wasm:docker": "bash cpp/build.sh --docker --release",
     "build:all-wasm": "npm run build:wasm && npm run copy:wasm && bash scripts/build-cpp-wasm-if-available.sh",
-    "copy:cpp-wasm": "node -e \"const fs=require('fs'); const src='build/game_cpp.wasm'; const dest='public/build/game_cpp.wasm'; if(fs.existsSync(src)){fs.mkdirSync('public/build',{recursive:true}); fs.copyFileSync(src,dest); console.log('Copied',dest);} else { console.log('Skip copy:cpp-wasm — build/game_cpp.wasm missing (experimental; AS-only default).'); }\"",
+    "copy:cpp-wasm": "node -e \"const fs=require('fs'); const src='build/game_cpp.wasm'; const dest='public/build/game_cpp.wasm'; if(fs.existsSync(src)){fs.mkdirSync('public/build',{recursive:true}); fs.copyFileSync(src,dest); console.log('Copied',dest);} else { console.log('Skip copy:cpp-wasm \u2014 build/game_cpp.wasm missing (experimental; AS-only default).'); }\"",
     "verify:cpp-wasm": "node scripts/verify-cpp-wasm.mjs",
     "test:cpp-native": "cmake -S cpp -B cpp/build_native -DBUILD_NATIVE_TESTS=ON && cmake --build cpp/build_native && ctest --test-dir cpp/build_native --output-on-failure",
     "bench:cpp-spatial-hash": "npm run test:cpp-native && ./cpp/build_native/bench_spatial_hash",
@@ -38,13 +42,15 @@
     "test:smoke": "playwright test",
     "test:gpu-parity": "playwright test --config playwright.gpu.config.ts",
     "gpu-integrate:record": "node --import tsx tests/gpu_integrate/record_fixture.ts",
-    "test": "npm run test:unit && npm run test:replay && npm run test:smoke"
+    "test": "npm run test:unit && npm run test:replay && npm run test:smoke",
+    "pregen:spatial-hash-golden": "npm run build:wasm && npm run copy:wasm"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12.0",
+    "npm": ">=10"
   },
   "dependencies": {
     "three": "^0.182.0",

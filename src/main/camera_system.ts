@@ -1,5 +1,6 @@
 import { CONFIG } from '../game_config';
 import { game } from '../game_runtime';
+import { followLookX } from './camera_framing';
 
 // =============================================================================
 // CAMERA FOLLOW - Dynamic with screen shake and movement response
@@ -45,7 +46,7 @@ export function updateCamera(delta?: number) {
     // Look ahead with slight tilt based on vertical speed
     const tiltAmount = -game.playerState.currentSpeedY * 0.02;
     camera.lookAt(
-        player.position.x + 20,
+        followLookX(camera.position.x, camera.position.z, player.position.x, camera.fov, camera.aspect),
         player.position.y + tiltAmount,
         0
     );

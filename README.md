@@ -44,7 +44,7 @@ Build the project for production (`prebuild` runs brace check + WASM rebuild, th
 npm run build
 ```
 
-The built files will be in the `dist/` directory. You can preview the production build with:
+The built files will be in the `dist/` directory, with `version.json` recording the commit and file hashes. Deploying is covered in [docs/DEPLOY.md](docs/DEPLOY.md). You can preview the production build with:
 ```bash
 npm run preview
 ```
@@ -57,33 +57,37 @@ Run the TypeScript compiler in strict mode (no emit):
 npm run typecheck
 ```
 
-CI uses a **baseline ratchet** so existing known errors do not block PRs, but new strict-mode violations do. For a local pre-PR gate (brace balance + typecheck ratchet):
+The baseline is **0 errors**, and CI runs the raw typecheck as well as the ratchet.
 
 ```bash
-npm run check                         # braces + env-registry + typecheck:ci + test:unit
+npm run check                         # braces, env-registry, Math.random, typecheck:ci, unit tests, replays
+npm run release:validate              # typecheck, check, deploy tests and a fresh build (what CI runs)
 npm run typecheck:ci                  # compare against .github/typecheck-baseline.txt
 npm run typecheck:baseline:update     # after fixing errors, ratchet the baseline down
 ```
 
-### Testing
+There is no ESLint config.
 
-Three layers — unit (fast, no GPU), smoke (browser bootstrap), and optional C++ WASM verify:
+### Testing
 
 | Command | What it checks | GPU required |
 |---------|----------------|--------------|
-| `npm run test:unit` | Pure logic: spawn rules, crafting, env registry math, sling scoring, biome noise JS fallback, port contracts | No |
-| `npm run test:smoke` | Production build + Playwright: WebGPU boot-probe hard-fail contract (breadcrumb, blocking screen, no WebGL context, one adapter request) | No — asserts the failure path |
-| `npm run verify:cpp-wasm` | Experimental C++ WASM instantiates in Node | No |
+| `npm run test:unit` | Pure logic: spawn rules, crafting, env registry math, sling scoring, WASM spatial hash and noise, port contracts | No |
+| `npm run test:replay` | Headless chapter, Endless, Architect and Lost Sector replays through the real simulation | No |
+| `npm run test:deploy` | `deploy.py`: complete forced uploads, same-size regression, explicit target (Python `unittest`) | No |
+| `npm run test:smoke` | Existing `dist/` + Playwright: WebGPU boot-probe hard-fail contract (breadcrumb, blocking screen, no WebGL context, one adapter request) | No. Asserts the failure path |
+| `npm run test:gpu-parity` | WGSL particle integrate against the JS golden fixture | SwiftShader WebGPU |
+| `npm run verify:cpp-wasm` | Experimental C++ WASM exports and golden parity | No |
 
-`npm run check` includes unit tests. `npm run test` runs unit + smoke.
+`npm run check` includes the unit and replay tests. `npm run test` runs unit, replay and smoke.
 
-**Unit tests** use Node's built-in test runner with `tsx` for TypeScript imports (`tests/unit/*.test.ts` and `tests/*.test.mjs`). No build step required.
+**Unit tests** use Node's built-in test runner with `tsx` for TypeScript imports (`tests/unit/*.test.ts` and `tests/*.test.mjs`). The `pretest:unit` hook compiles the WASM first.
 
 ```bash
 npm run test:unit
 ```
 
-**Smoke tests** assert the **WebGPU hard-fail contract** on the production build. Headless/cloud VMs have no WebGPU adapter, so the game must boot to the diagnostic screen — never a WebGL context. Tests launch system Chrome (see `playwright.config.ts`).
+**Smoke tests** assert the **WebGPU hard-fail contract** on the production build. The smoke config passes no WebGPU flags, so the game must boot to the diagnostic screen, never a WebGL context. They serve whatever is already in `dist/`, so build first.
 
 ```bash
 npm run build
@@ -92,7 +96,7 @@ npm run test:smoke          # alias for: npx playwright test
 
 **Requirements (smoke):**
 
-- Google Chrome (or Chromium). The config checks common install paths and falls back to Playwright's bundled Chromium.
+- Google Chrome. The config checks common install paths and otherwise uses Playwright's `chrome` channel (an installed Google Chrome, not the bundled Chromium).
 - Optional: set `PLAYWRIGHT_CHROME_PATH` to override the Chrome executable (cloud default: `/usr/local/bin/google-chrome`).
 
 **What the smoke test checks (DOM/state, not screenshot diffs):**
@@ -109,7 +113,7 @@ npm run test:smoke          # alias for: npx playwright test
 
 ### Requirements
 
-- Node.js 20+ and npm (CI uses Node 24; see `"engines"` in `package.json`)
+- Node.js 22.12+ and npm 10+ (CI uses Node 24; enforced by `engines` and `.npmrc`)
 - A modern browser with WebGPU (Chrome/Edge 113+) to actually play the game
 - Headless CI has no adapter: boot hard-fails by design ([docs/RENDERER_FALLBACK.md](docs/RENDERER_FALLBACK.md))
 

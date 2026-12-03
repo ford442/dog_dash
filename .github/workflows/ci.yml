@@ -20,20 +20,31 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck (baseline ratchet)
-        run: npm run typecheck:ci
+      - name: Release validation (typecheck, check, deploy tests, fresh build)
+        run: npm run release:validate
 
-      - name: Unit tests
-        run: npm run test:unit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
 
-      - name: Math.random gate
-        run: npm run check:math-random
+  # Exercises the minimum Node version that package.json "engines" promises.
+  min-node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-      - name: Headless chapter replays (seed + input trace, no GPU)
-        run: npm run test:replay
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+          cache: npm
 
-      - name: Build (brace check, WASM, Vite)
-        run: npm run build
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Release validation
+        run: npm run release:validate
 
   smoke:
     runs-on: ubuntu-latest
