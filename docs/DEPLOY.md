@@ -15,8 +15,9 @@ API also accepts `target_site=prod`, which has no confirmed public URL.
 
 ## Toolchain
 
-Node `>=22.12.0` (CI and `.nvmrc` use 24) and npm `>=10`, enforced by `engines` plus
-`engine-strict` in `.npmrc`. `deploy.py` needs Python 3 and `requests`.
+Node `>=24` and npm `>=10`, enforced by `engines` plus `engine-strict` in `.npmrc`.
+Vite alone would accept 22.12, but a committed chapter 4 replay drifts there (score
+checkpoint), so the release gate does not pass below 24. `deploy.py` needs Python 3 and `requests`.
 
 ## Release and deploy
 
@@ -55,8 +56,8 @@ WebGPU browser. An upload-success message proves neither.
 
 ## Direct SFTP (`scripts/deploy.py`)
 
-Fallback only. It uploads every file (no size skipping), but it does not check
-`version.json`, order the upload or write the `1ink.1ink` alias, so run `verify:deploy`
+Fallback only. It uploads every file (no size skipping) and writes the `1ink.1ink`
+alias, but it does not check `version.json` or order the upload, so run `verify:deploy`
 afterwards. The target is whatever `DEPLOY_REMOTE_DIR` names. Requires `paramiko`.
 
 | Variable | Required | Description |

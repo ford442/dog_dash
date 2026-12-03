@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Proves a deployed URL serves exactly the local artifact.
 //
-//   npm run verify:deploy -- --url https://host/path/ [--dist dist]
+//   npm run verify:deploy -- --url https://host/path/ [--dist dist] [--allow-dirty]
 //
 // Checks every file in dist/version.json over HTTP (status, SHA-256, MIME type),
 // the live commit, directory-index and trailing-slash handling, and prints the
@@ -12,7 +12,11 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 const { values } = parseArgs({
-    options: { url: { type: 'string' }, dist: { type: 'string', default: 'dist' } },
+    options: {
+        url: { type: 'string' },
+        dist: { type: 'string', default: 'dist' },
+        'allow-dirty': { type: 'boolean', default: false },
+    },
 });
 if (!values.url) {
     console.error('usage: verify-deploy.mjs --url https://host/path/ [--dist dist]');
@@ -50,7 +54,7 @@ if (!live.response.ok) {
     const remote = JSON.parse(live.body.toString('utf8'));
     console.log(`live commit ${remote.commit} dirty=${remote.dirty} built ${remote.builtAt}`);
     if (remote.commit !== local.commit) fail(`commit mismatch: live ${remote.commit}, local ${local.commit}`);
-    if (remote.dirty) fail('live artifact was built from a dirty tree');
+    if (remote.dirty && !values['allow-dirty']) fail('live artifact was built from a dirty tree');
 }
 
 const entries = Object.entries(local.files);
@@ -73,6 +77,9 @@ const index = local.files['index.html'];
 const folder = await get(base);
 if (folder.response.status !== 200) fail(`${base.href}: HTTP ${folder.response.status}`);
 else if (sha256(folder.body) !== index.sha256) fail(`${base.href} serves something other than this build's index.html`);
+
+const folderType = folder.response.headers.get('content-type') ?? '';
+if (!MIME['.html'].test(folderType)) fail(`${base.href}: content-type ${folderType}`);
 
 const bare = new URL(base.href.slice(0, -1));
 const redirect = await get(bare, { redirect: 'manual' });

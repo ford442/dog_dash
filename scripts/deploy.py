@@ -79,6 +79,9 @@ def main():
 
         upload_directory(sftp, LOCAL_DIRECTORY, REMOTE_DIRECTORY)
 
+        # The web host prefers 1ink.1ink over index.html for the folder URL.
+        sftp.put(os.path.join(LOCAL_DIRECTORY, 'index.html'), f"{REMOTE_DIRECTORY}/1ink.1ink")
+
         print("\n✅ Deployment complete!")
 
     except Exception as e:

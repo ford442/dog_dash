@@ -21,6 +21,7 @@ import io
 import json
 import os
 import re
+import shlex
 import sys
 import zipfile
 from pathlib import Path
@@ -188,7 +189,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     print(f'uploaded {result["uploaded"]} files. Upload success is not verification; now run:')
     if url:
-        print(f'  npm run verify:deploy -- --url {url}')
+        command = f'  npm run verify:deploy -- --url {url} --dist {shlex.quote(str(build_path))}'
+        print(command + (' --allow-dirty' if args.allow_dirty else ''))
     return 0
 
 

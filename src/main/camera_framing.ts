@@ -23,5 +23,8 @@ export function followLookX(
     const tanHalfHFov = Math.tan((verticalFovDeg * Math.PI) / 360) * aspect;
     const shipAngle = Math.atan2(playerX - cameraX, cameraZ);
     const aimAngle = shipAngle - Math.atan(SHIP_SCREEN_X * tanHalfHFov);
-    return Math.min(playerX + MAX_LOOK_AHEAD, cameraX + cameraZ * Math.tan(aimAngle));
+    // Compare angles, not x positions: with the ship far ahead (a chapter start
+    // teleports it) aimAngle passes 90 degrees and its tangent changes sign.
+    const lookAheadAngle = Math.atan2(playerX + MAX_LOOK_AHEAD - cameraX, cameraZ);
+    return aimAngle < lookAheadAngle ? cameraX + cameraZ * Math.tan(aimAngle) : playerX + MAX_LOOK_AHEAD;
 }

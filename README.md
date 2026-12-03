@@ -113,7 +113,7 @@ npm run test:smoke          # alias for: npx playwright test
 
 ### Requirements
 
-- Node.js 22.12+ and npm 10+ (CI uses Node 24; enforced by `engines` and `.npmrc`)
+- Node.js 24+ and npm 10+ (enforced by `engines` and `.npmrc`; replays drift on older Node)
 - A modern browser with WebGPU (Chrome/Edge 113+) to actually play the game
 - Headless CI has no adapter: boot hard-fails by design ([docs/RENDERER_FALLBACK.md](docs/RENDERER_FALLBACK.md))
 
