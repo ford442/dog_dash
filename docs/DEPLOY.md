@@ -81,7 +81,8 @@ afterwards. The target is whatever `DEPLOY_REMOTE_DIR` names. Requires `paramiko
 - **WebGPU** (Chrome/Edge 113+ with a working adapter). No WebGL fallback.
 - **WASM SIMD.** `optimized.wasm` is compiled with `--enable simd`; without it the game
   uses the JS collision fallback.
-- **MIME types:** `.js` as JavaScript (module scripts are rejected otherwise), `.wasm`
+- **MIME types:** `.js` as JavaScript (module scripts are rejected otherwise; this host
+  sends `application/x-javascript`, which browsers accept), `.wasm`
   as `application/wasm`, `.glb` as `model/gltf-binary`.
 - **Relative paths.** Vite builds with `base: './'`, so any subfolder works, but the URL
   needs its trailing slash (the host redirects to add it).

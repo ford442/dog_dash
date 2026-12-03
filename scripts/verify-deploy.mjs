@@ -31,7 +31,8 @@ const local = JSON.parse(fs.readFileSync(path.join(values.dist, 'version.json'),
 
 const MIME = {
     '.html': /^text\/html/,
-    '.js': /^(text|application)\/javascript/,
+    // The HTML standard's JavaScript MIME types; the host sends application/x-javascript.
+    '.js': /^(text|application)\/(x-)?(javascript|ecmascript)\b/,
     '.wasm': /^application\/wasm/,
     '.glb': /^model\/gltf-binary/,
     '.jpg': /^image\/jpeg/,
