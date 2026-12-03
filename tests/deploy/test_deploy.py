@@ -84,8 +84,12 @@ class DeployTest(unittest.TestCase):
 
     def test_entry_page_uploads_last_with_host_alias(self):
         write_artifact(self.dist, {'index.html': b'<html>', 'rocket.glb': b'glb', 'assets/a.js': b'js'})
-        names = [name for name, _ in deploy.artifact_entries(self.dist)]
+        entries = deploy.artifact_entries(self.dist)
+        names = [name for name, _ in entries]
         self.assertEqual(names, ['assets/a.js', 'rocket.glb', 'version.json', 'index.html', '1ink.1ink'])
+        alias = dict(entries)['1ink.1ink']
+        self.assertTrue(alias.startswith(b'\xff\xfe'), 'host serves the alias as UTF-16')
+        self.assertEqual(alias.decode('utf-16'), '<html>')
 
     def test_modified_or_dirty_artifact_is_refused(self):
         write_artifact(self.dist, {'index.html': b'<html>'}, dirty=True)

@@ -62,7 +62,7 @@ WebGPU browser. An upload-success message proves neither.
 ## Direct SFTP (`scripts/deploy.py`)
 
 Fallback only. It uploads every file (no size skipping) and writes the `1ink.1ink`
-alias, but it does not check `version.json` or order the upload, so run `verify:deploy`
+alias (UTF-16), but it does not check `version.json` or order the upload, so run `verify:deploy`
 afterwards. The target is whatever `DEPLOY_REMOTE_DIR` names. Requires `paramiko`.
 
 | Variable | Required | Description |
@@ -109,8 +109,10 @@ afterwards. The target is whatever `DEPLOY_REMOTE_DIR` names. Requires `paramiko
 - **Caching:** `optimized.wasm` and `rocket.glb` have no content hash in their names, so
   after an in-place update a returning browser may keep the old copy for two days. Preview
   folders are unaffected (new URL per commit). Resolve before production.
-- **Directory index:** the host prefers `1ink.1ink` over `index.html`. `deploy.py` uploads
-  `index.html` under both names; without the alias the bare folder URL can serve an old page.
+- **Directory index:** the host prefers `1ink.1ink` over `index.html` and serves it as
+  `text/html; charset=utf-16`. `deploy.py` uploads `index.html` re-encoded as UTF-16 LE
+  with a byte-order mark under that name. A missing alias leaves an old page at the folder
+  URL; a UTF-8 copy renders as garbage and loads nothing.
 
 ## What ships
 

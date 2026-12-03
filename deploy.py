@@ -39,6 +39,7 @@ SITE_URLS = {
 }
 
 # Directory-index name the web host prefers over index.html (docs/DEPLOY.md).
+# The host serves it as `charset=utf-16`, so it must be re-encoded, not copied.
 HOST_INDEX_ALIAS = '1ink.1ink'
 
 # The storage manager silently strips other characters from path components.
@@ -70,8 +71,13 @@ def check_artifact(build_path: Path, allow_dirty: bool) -> dict:
     return manifest
 
 
+def host_alias_bytes(index_html: bytes) -> bytes:
+    """index.html as UTF-16 little-endian with a byte-order mark."""
+    return b'\xff\xfe' + index_html.decode('utf-8').encode('utf-16-le')
+
+
 def artifact_entries(build_path: Path) -> List[tuple]:
-    """(archive name, source file) pairs, in upload order.
+    """(archive name, content) pairs, in upload order.
 
     The server writes entries in archive order, so everything the entry page
     references lands first and the entry page itself lands last.
@@ -84,19 +90,18 @@ def artifact_entries(build_path: Path) -> List[tuple]:
             raise DeployError(f'Unsafe file name for the storage manager: {name!r}')
 
     last = ('version.json', 'index.html')
-    ordered = [(name, files[name]) for name in sorted(files) if name not in last]
-    if 'version.json' in files:
-        ordered.append(('version.json', files['version.json']))
-    ordered.append(('index.html', files['index.html']))
-    ordered.append((HOST_INDEX_ALIAS, files['index.html']))
+    names = [name for name in sorted(files) if name not in last]
+    names += [name for name in last if name in files]
+    ordered = [(name, files[name].read_bytes()) for name in names]
+    ordered.append((HOST_INDEX_ALIAS, host_alias_bytes(files['index.html'].read_bytes())))
     return ordered
 
 
 def build_zip(entries: List[tuple]) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
-        for name, source in entries:
-            zf.writestr(name, source.read_bytes())
+        for name, content in entries:
+            zf.writestr(name, content)
     return buf.getvalue()
 
 

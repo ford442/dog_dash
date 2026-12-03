@@ -79,8 +79,12 @@ def main():
 
         upload_directory(sftp, LOCAL_DIRECTORY, REMOTE_DIRECTORY)
 
-        # The web host prefers 1ink.1ink over index.html for the folder URL.
-        sftp.put(os.path.join(LOCAL_DIRECTORY, 'index.html'), f"{REMOTE_DIRECTORY}/1ink.1ink")
+        # The web host prefers 1ink.1ink over index.html for the folder URL, and
+        # serves it as UTF-16, so it is re-encoded rather than copied.
+        with open(os.path.join(LOCAL_DIRECTORY, 'index.html'), encoding='utf-8') as index:
+            alias = index.read().encode('utf-16')
+        with sftp.open(f"{REMOTE_DIRECTORY}/1ink.1ink", 'wb') as remote:
+            remote.write(alias)
 
         print("\n✅ Deployment complete!")
 

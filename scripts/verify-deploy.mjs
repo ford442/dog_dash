@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { pageText } from './page-text.mjs';
 
 const { values } = parseArgs({
     options: {
@@ -30,9 +31,9 @@ if (base.protocol !== 'https:') {
 const local = JSON.parse(fs.readFileSync(path.join(values.dist, 'version.json'), 'utf8'));
 
 const MIME = {
-    '.html': /^text\/html/,
+    '.html': /^text\/html\s*(;|$)/i,
     // The HTML standard's JavaScript MIME types; the host sends application/x-javascript.
-    '.js': /^(text|application)\/(x-)?(javascript|ecmascript)\b/,
+    '.js': /^(text|application)\/(x-)?(javascript|ecmascript)\s*(;|$)/i,
     '.wasm': /^application\/wasm/,
     '.glb': /^model\/gltf-binary/,
     '.jpg': /^image\/jpeg/,
@@ -73,11 +74,14 @@ for (let i = 0; i < entries.length; i += 8) {
 }
 console.log(`${matched}/${entries.length} files match by SHA-256 and MIME type`);
 
-// The bare folder URL is what players type; it must be this build's index.html.
-const index = local.files['index.html'];
+// The bare folder URL is what players type. Compare the text a browser would
+// decode, not the bytes: a directory index may be served with another charset.
+const index = fs.readFileSync(path.join(values.dist, 'index.html'), 'utf8');
 const folder = await get(base);
 if (folder.response.status !== 200) fail(`${base.href}: HTTP ${folder.response.status}`);
-else if (sha256(folder.body) !== index.sha256) fail(`${base.href} serves something other than this build's index.html`);
+else if (pageText(folder.body, folder.response.headers.get('content-type')) !== index) {
+    fail(`${base.href} does not decode to this build's index.html (${folder.response.headers.get('content-type')})`);
+} else console.log(`${base.href} decodes to this build's index.html`);
 
 const folderType = folder.response.headers.get('content-type') ?? '';
 if (!MIME['.html'].test(folderType)) fail(`${base.href}: content-type ${folderType}`);
