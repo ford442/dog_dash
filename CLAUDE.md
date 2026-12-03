@@ -60,7 +60,7 @@ There is no ESLint config. The automated quality gates are:
 - `npm run test:replay` — boots the real composition root in Node and replays the committed chapter fixtures (`tests/fixtures/replays/`, chapters 1/4/6 + `endless`) through `stepSimulation`; asserts the end snapshot, `Math.random` independence and 30/60/144 Hz parity. Also flies the Endless coverage smoke (every env key + boss gate), the Architect Lab course fixture (`tests/fixtures/architect/`: two imports must spawn identically) and both Lost Sectors to their finish line. See [docs/DETERMINISM.md](docs/DETERMINISM.md)
 - `npm run check` — local pre-PR gate: brace check + env-registry check + Math.random gate + typecheck ratchet + unit tests + replays
 - `npm run test:smoke` — Playwright WebGPU boot-probe test. Needs a Chrome binary; point `PLAYWRIGHT_CHROME_PATH` at one if it is not on a standard path.
-- GitHub Actions (`.github/workflows/ci.yml`) — `npm ci` and `npm run release:validate` on Node 24 and on the 24.0.0 minimum, a `dist` artifact upload, then a smoke job (currently `continue-on-error`) and an experimental C++ WASM job on PRs to `main`.
+- GitHub Actions (`.github/workflows/ci.yml`) — `npm ci` and `npm run release:validate` on Node 24 and on the 24.14.1 minimum, a `dist` artifact upload, then a smoke job (currently `continue-on-error`) and an experimental C++ WASM job on PRs to `main`.
 
 WebGPU is unavailable headlessly, so runtime verification requires a browser with WebGPU enabled (Chrome/Edge 113+).
 

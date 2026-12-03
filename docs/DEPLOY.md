@@ -15,9 +15,14 @@ API also accepts `target_site=prod`, which has no confirmed public URL.
 
 ## Toolchain
 
-Node `>=24` and npm `>=10`, enforced by `engines` plus `engine-strict` in `.npmrc`.
-Vite alone would accept 22.12, but a committed chapter 4 replay drifts there (score
-checkpoint), so the release gate does not pass below 24. `deploy.py` needs Python 3 and `requests`.
+Node `>=24.14.1` and npm `>=10`, enforced by `engines` plus `engine-strict` in `.npmrc`.
+This is the lowest version the release gate has been verified on, not a tooling limit
+(Vite accepts 22.12).
+
+**Open issue:** the committed chapter 4 replay drifted intermittently in CI on Node
+22.12.0 and 24.0.0 (score 1313 instead of 1308 at step 6180), once in each of two full
+runs. It did not drift in 128 repeats on 24.14.1. The cause is unknown; do not lower
+the minimum without finding it. `deploy.py` needs Python 3 and `requests`.
 
 ## Release and deploy
 
