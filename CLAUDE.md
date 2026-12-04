@@ -37,7 +37,10 @@ npm run gen:spatial-hash-golden   # regenerate tests/fixtures/spatial_hash/golde
 npm run typecheck                 # strict TypeScript check (see baseline ratchet below)
 npm run typecheck:ci              # CI gate: fail only on new errors vs .github/typecheck-baseline.txt
 npm run typecheck:baseline:update # refresh baseline after fixing errors (ratchet down)
-npm run check                     # local gate: brace balance + typecheck:ci
+npm run check                     # local gate: braces, env-registry, Math.random, typecheck:ci, unit, replays
+npm run release:validate          # what CI runs: typecheck, check, test:deploy, fresh build
+npm run test:deploy               # deploy.py unit tests (Python unittest)
+npm run verify:deploy -- --url U  # live URL vs local dist/ (hashes, MIME, headers)
 npm run test:replay               # headless chapter replays (seed + input trace, real sim, no GPU)
 npm run replay:record -- --chapter N  # re-record a replay fixture after an intentional gameplay change
 npm run replay:record -- --endless    # re-record the Endless Dash fixture
@@ -57,7 +60,7 @@ There is no ESLint config. The automated quality gates are:
 - `npm run test:replay` — boots the real composition root in Node and replays the committed chapter fixtures (`tests/fixtures/replays/`, chapters 1/4/6 + `endless`) through `stepSimulation`; asserts the end snapshot, `Math.random` independence and 30/60/144 Hz parity. Also flies the Endless coverage smoke (every env key + boss gate), the Architect Lab course fixture (`tests/fixtures/architect/`: two imports must spawn identically) and both Lost Sectors to their finish line. See [docs/DETERMINISM.md](docs/DETERMINISM.md)
 - `npm run check` — local pre-PR gate: brace check + env-registry check + Math.random gate + typecheck ratchet + unit tests + replays
 - `npm run test:smoke` — Playwright WebGPU boot-probe test. Needs a Chrome binary; point `PLAYWRIGHT_CHROME_PATH` at one if it is not on a standard path.
-- GitHub Actions (`.github/workflows/ci.yml`) — `npm ci`, typecheck ratchet, unit tests, Math.random gate, headless replays, production build, then a smoke job (currently `continue-on-error`) and an experimental C++ WASM job on PRs to `main`.
+- GitHub Actions (`.github/workflows/ci.yml`) — `npm ci` and `npm run release:validate` on Node 24 and on the 24.14.1 minimum, a `dist` artifact upload, then a smoke job (currently `continue-on-error`) and an experimental C++ WASM job on PRs to `main`.
 
 WebGPU is unavailable headlessly, so runtime verification requires a browser with WebGPU enabled (Chrome/Edge 113+).
 
@@ -120,4 +123,4 @@ New 3D props (flowers, creatures, ribbons, background layers) **must** register 
 
 ## Deployment
 
-Optional deploy helpers live in `deploy.py` (Contabo bundle API) and `scripts/deploy.py` (direct SFTP). **Credentials are environment variables only** — see `docs/DEPLOY.md`. Do not commit tokens, passwords, or host-specific secrets.
+Deploy with `deploy.py --target test|go|prod` (Contabo API; `--preview` for a per-commit folder), then `npm run verify:deploy`. `scripts/deploy.py` is a direct SFTP fallback. **Credentials are environment variables only** — see `docs/DEPLOY.md`. Do not commit tokens, passwords, or host-specific secrets.

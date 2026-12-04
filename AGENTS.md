@@ -41,9 +41,10 @@ Strict TypeScript currently reports **zero errors**; a **baseline ratchet** keep
 - `npm run typecheck` — raw `tsc --noEmit` (must stay clean)
 - `npm run typecheck:ci` — fail on any error newer than `.github/typecheck-baseline.txt`
 - `npm run typecheck:baseline:update` — regenerate the baseline (only when intentionally accepting debt)
-- `npm run check` — local pre-PR gate: brace balance + env-registry check + typecheck ratchet + unit tests
+- `npm run check` — local pre-PR gate: braces + env-registry + Math.random + typecheck ratchet + unit tests + replays
+- `npm run release:validate` — raw typecheck + `check` + deploy tests + fresh build
 
-CI (`.github/workflows/ci.yml`) runs `npm run typecheck:ci`, `npm run test:unit`, then `npm run build` on PRs/pushes to `main`. Prefer `npm run check` locally before opening a PR.
+CI (`.github/workflows/ci.yml`) runs `npm run release:validate` on PRs/pushes to `main`. Prefer `npm run check` locally before opening a PR.
 
 ### TSL typing convention
 
@@ -57,7 +58,7 @@ Gameplay systems are constructed in `createGameSystems()` / bootstrap (`src/main
 
 ## Cursor Cloud specific instructions
 
-Standard commands live in `README.md` / `package.json` / `CLAUDE.md` (`npm run dev` on :5173, `npm run build`, `npm run check` for braces + env-registry + typecheck ratchet + unit tests). `predev`/`prebuild` rebuild the AssemblyScript WASM automatically, so no separate WASM step is needed for normal dev. There is no ESLint config; quality gates are brace check, env-registry check, typecheck baseline, the `tests/unit/` `node --test` suite, production build, and Playwright smoke.
+Standard commands live in `README.md` / `package.json` / `CLAUDE.md` (`npm run dev` on :5173, `npm run build`, `npm run check` for the pre-PR gate). `predev`/`prebuild` rebuild the AssemblyScript WASM automatically, so no separate WASM step is needed for normal dev. There is no ESLint config; quality gates are brace check, env-registry check, typecheck baseline, the `tests/unit/` `node --test` suite, production build, and Playwright smoke.
 
 Non-obvious caveats for headless/cloud verification:
 
