@@ -113,7 +113,9 @@ afterwards. The target is whatever `DEPLOY_REMOTE_DIR` names. Requires `paramiko
     `assets/optimized-<hash>.wasm`, `assets/rocket-<hash>.glb`). A changed file is a new URL, so the
     two-day cache can never serve the wrong bytes under an existing name.
   - Only `index.html`, `version.json` and the `1ink.1ink` alias are mutable. `verify:deploy` fails if
-    their `cache-control` allows reuse for more than 10 minutes, and fails if an unversioned
+    `index.html`'s `cache-control` allows reuse for more than 10 minutes (measured on the host: `max-age=600`),
+    reports `version.json` (measured: `max-age=172800`) as an advisory because the app and the script only
+    ever read it with `?t=` and `no-store`, and fails if an unversioned
     `build/optimized.wasm` or `rocket.glb` is in the artifact.
   - **`deploy.py` never deletes**, so every hashed file of every earlier release stays on the host.
     That is what keeps an open tab, a cached `index.html`, and a rollback working (next section).

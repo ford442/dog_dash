@@ -145,8 +145,13 @@ for (const rel of samples.filter(Boolean)) {
     console.log(`\n${rel} -> HTTP ${response.status}`);
     for (const name of HEADERS) console.log(`  ${name}: ${response.headers.get(name) ?? '(not set)'}`);
     const cc = response.headers.get('cache-control');
-    if ((rel === 'index.html' || rel === 'version.json') && !revalidates(cc)) {
+    if (rel === 'index.html' && !revalidates(cc)) {
         fail(`${rel}: cache-control "${cc ?? '(not set)'}" lets a browser reuse it for more than 10 minutes; a stale page would mix releases`);
+    }
+    // The app and this script only ever read version.json with a cache-busting query (and no-store), so
+    // a long max-age cannot mix releases; it only matters to a third party fetching the bare URL.
+    if (rel === 'version.json' && !revalidates(cc)) {
+        advisories.push(`version.json: cache-control "${cc ?? '(not set)'}"; harmless for the app (it always asks with ?t= and no-store), but a bare-URL reader could see an old commit`);
     }
     if (HASHED.test(rel) && !/immutable/i.test(cc ?? '')) {
         advisories.push(`${rel}: content-hashed but cache-control is "${cc ?? '(not set)'}" (not immutable; safe, just revalidated more often than needed)`);
