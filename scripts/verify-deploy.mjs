@@ -51,7 +51,8 @@ let transientRetries = 0;
 async function get(url, options, attempts = 5) {
     for (let attempt = 1; ; attempt++) {
         try {
-            const response = await fetch(url, options);
+            // A stalled connection must count as a transient failure, not hang the whole run.
+            const response = await fetch(url, { ...options, signal: AbortSignal.timeout(30_000) });
             const body = Buffer.from(await response.arrayBuffer());
             if (response.status < 500 || attempt >= attempts) return { response, body };
         } catch (error) {
