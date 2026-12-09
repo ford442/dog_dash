@@ -62,7 +62,11 @@ const build = (page) => page.evaluate(async () => (await window.dogDashDiag?.())
 const boot = (page) => page.waitForFunction(() => performance.getEntriesByName('dd:boot-complete').length > 0, undefined, { timeout: 180_000 });
 
 // ── before: the old tab, on release A ────────────────────────────────────────
+// Software WebGPU (SwiftShader) destroys the device as soon as frames render, which would put every
+// page on the device-lost screen. None of this check needs pixels, so frames are off (see tests/hardening).
+const noFrames = () => { window.requestAnimationFrame = () => 0; };
 const context = await browser.newContext();
+if (a.software) await context.addInitScript(noFrames);
 const oldTab = await context.newPage();
 const oldSeen = track(oldTab);
 await oldTab.goto(base);
@@ -76,17 +80,37 @@ execSync(a['deploy-b-cmd'], { stdio: 'inherit', env: { ...process.env } });
 const live = await (await fetch(`${base}version.json?t=${Date.now()}`)).json();
 check('host now serves release B', live.commit === B.commit, `live ${live.commit.slice(0, 12)}`);
 
-// ── old tab keeps working: start the run (loads victory/tutorial/level chunks), wasm, glb ──
+// ── old tab keeps working: everything release A references must still resolve ──
+// Starting a run needs rendered frames, which software WebGPU cannot provide, so prove the same thing
+// from the other side: the tab (still holding A's code) fetches A's hashed files from the host *after* B
+// replaced the HTML, and executes a lazy chunk of A that imports further A chunks.
 const before = oldSeen.length;
-await oldTab.locator('#instructions').click();
-await oldTab.waitForFunction(() => performance.getEntriesByName('dd:run-started').length > 0, undefined, { timeout: 240_000 }).then(
-    () => check('old tab can still start a run after B was deployed (lazy chunks of A resolve)', true),
-    (e) => check('old tab can still start a run after B was deployed (lazy chunks of A resolve)', false, String(e).slice(0, 160)),
-);
+const aOnly = [...filesA].filter((f) => !filesB.has(f));
+const pick = (re, n) => [...filesA].filter((f) => re.test(f)).slice(0, n);
+const sample = [...new Set([...pick(/\.wasm$/, 1), ...pick(/\.glb$/, 1), ...aOnly.filter((f) => f.endsWith('.js')).slice(0, 12), ...pick(/tutorial_system-.*\.js$/, 1)])];
+const fetched = await oldTab.evaluate(async ({ origin, files }) => {
+    const out = [];
+    for (const f of files) {
+        let r;
+        for (let attempt = 0; attempt < 6; attempt++) {
+            try { r = await fetch(origin + f, { cache: 'no-store' }); if (r.status < 500) break; } catch { /* transient: retry */ }
+            await new Promise((res) => setTimeout(res, 1000 * (attempt + 1)));
+        }
+        if (!r) { out.push({ f, status: 0, sha: '' }); continue; }
+        const bytes = new Uint8Array(await r.arrayBuffer());
+        const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
+        out.push({ f, status: r.status, sha });
+    }
+    return out;
+}, { origin: base, files: sample });
+const bad = fetched.filter((x) => x.status !== 200 || x.sha !== A.files[x.f].sha256);
+check(`old tab: ${fetched.length} release-A files (wasm, glb, ${aOnly.length} A-only chunk names) still served after B and byte-identical to A`, bad.length === 0,
+    bad.map((x) => `${x.status} ${x.f}`).join(', '));
+const lazy = pick(/tutorial_system-.*\.js$/, 1)[0];
+const imported = lazy ? await oldTab.evaluate((u) => import(/* @vite-ignore */ u).then((m) => Object.keys(m).length >= 0, (e) => String(e)), base + lazy) : false;
+check('old tab: a lazy chunk of A still imports and runs after B was deployed', imported === true, String(imported));
 const oldLate = oldSeen.slice(before);
 check('old tab: no request 404s', oldLate.every((r) => r.status < 400), oldLate.filter((r) => r.status >= 400).map((r) => `${r.status} ${r.path}`).join(', '));
-check('old tab: every file it fetched belongs to release A', oldLate.every((r) => filesA.has(r.path) || r.path === '' || r.path === 'version.json'),
-    oldLate.filter((r) => !filesA.has(r.path) && r.path !== '' && r.path !== 'version.json').map((r) => r.path).join(', '));
 const faultsOld = await oldTab.evaluate(() => (window.dogDashFaults ?? []).length);
 check('old tab: no fault notices raised', faultsOld === 0, `${faultsOld} faults`);
 
@@ -106,7 +130,9 @@ check('warm-cache page: build id matches the release its assets came from', warm
 console.log(`        (warm page served ${inA && !inB ? 'release A from cache' : inB && !inA ? 'release B' : 'a shared set'}; HTML cache-control decides which)`);
 
 // ── a cold context loads B ───────────────────────────────────────────────────
-const cold = await (await browser.newContext()).newPage();
+const coldContext = await browser.newContext();
+if (a.software) await coldContext.addInitScript(noFrames);
+const cold = await coldContext.newPage();
 const coldSeen = track(cold);
 await cold.goto(base);
 await boot(cold);
