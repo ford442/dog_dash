@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 import { classifyFault, reportAsyncFault, getRecentFaults, resetFaultsForTest } from '../../src/runtime_faults.ts';
 import { getActiveNotices, resetNoticesForTest, showNotice, dismissNotice } from '../../src/status_notice.ts';
-import { compareBuildIds, checkLiveBuild } from '../../src/build_identity.ts';
+import { compareBuildIds, checkLiveBuild } from '../../src/build_check.ts';
 import { createLifecycleController, type LifecycleDeps } from '../../src/main/lifecycle.ts';
 import { computeViewport, createResizeScheduler } from '../../src/main/viewport.ts';
 import { loadWasm, getLastWasmFailure } from '../../src/wasm_loader.ts';
