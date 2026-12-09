@@ -18,6 +18,7 @@ const { values } = parseArgs({
         dist: { type: 'string', default: 'dist' },
         'allow-dirty': { type: 'boolean', default: false },
         concurrency: { type: 'string', default: '4' },
+        attempts: { type: 'string', default: '5' },
     },
 });
 if (!values.url) {
@@ -48,7 +49,7 @@ const fail = (message) => failures.push(message);
 // The host resets connections and answers 503 under bursts. A *transient* failure (network error or
 // 5xx) is retried with backoff and counted; a 404, a hash mismatch or a persistent 5xx still fails.
 let transientRetries = 0;
-async function get(url, options, attempts = 5) {
+async function get(url, options, attempts = Math.max(1, Number(values.attempts) || 5)) {
     for (let attempt = 1; ; attempt++) {
         try {
             // A stalled connection must count as a transient failure, not hang the whole run.
@@ -88,6 +89,7 @@ for (let i = 0; i < entries.length; i += batch) {
         if (wanted && !wanted.test(type)) return fail(`${rel}: content-type ${type}`);
         matched += 1;
     }));
+    if ((i / batch) % 10 === 0) console.error(`  ... ${Math.min(i + batch, entries.length)}/${entries.length} checked, ${transientRetries} transient retries, ${failures.length} failures`);
 }
 console.log(`${matched}/${entries.length} files match by SHA-256 and MIME type${transientRetries ? ` (${transientRetries} transient host errors retried)` : ''}`);
 
