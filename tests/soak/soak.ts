@@ -34,6 +34,8 @@ const { values } = parseArgs({
         cycle: { type: 'string', default: '1' },
         /** Diagnostic: print which scene object kinds grew since the previous sample (worker only). */
         histogram: { type: 'boolean', default: false },
+        /** Worker only: start the journey at this chapter (compare a direct start with a sequential arrival). */
+        'start-chapter': { type: 'string', default: '1' },
     },
 });
 const CYCLES = Number(values.cycles);
@@ -104,6 +106,7 @@ const runtime = await import('../../src/game_runtime');
 const { decorationBudget } = await import('../../src/decoration_budget');
 const { createDefaultRunSeed } = await import('../../src/run_seed');
 const { GhostAction } = await import('../../src/ghost_run/types');
+const { getLevelSpan } = await import('../../src/journey_layout');
 
 await composeGameContext({ headless: true });
 const game = runtime.game;
@@ -178,7 +181,7 @@ const cycle = Number(values.cycle);
 
 // A distinct, fixed seed per cycle: the soak itself is reproducible.
 const seed = { ...createDefaultRunSeed(), rngSeed: 0x50a4c0de + cycle };
-await startRun(seed, 1, { loadGhost: false });
+await startRun(seed, Number(values['start-chapter']), { loadGhost: false, skipUnlockCheck: true });
 let lastChapter = game.levelManager.currentLevel;
 let step = 0;
 let sinceChapter = 0;
@@ -200,11 +203,13 @@ while (step < MAX_STEPS && !finished) {
     } else if (sinceChapter > 0 && sinceChapter % SAMPLE_EVERY === 0) {
         samples.push(sample(cycle, chapter, step, sinceChapter >= SETTLE_STEPS));
     }
-    if (playerState.hasWon || (chapter === 6 && game.completedChaptersThisRun.includes(6))) finished = true;
+    // The product ends the run at the Moon (victory sequence, then a reload); the finish check lives in the
+    // render loop, which this headless harness does not run, so stop at the journey's end ourselves.
+    if (playerState.hasWon || (game.player && game.player.position.x >= getLevelSpan(6).endX)) finished = true;
 }
 samples.push(sample(cycle, game.levelManager.currentLevel, step, sinceChapter >= SETTLE_STEPS));
 console.log = realLog;
-realLog(`cycle ${cycle}: ${step} steps${finished ? '' : ' (step cap reached)'}, last chapter ${game.levelManager.currentLevel}, ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+realLog(`cycle ${cycle}: ${step} steps${finished ? '' : ' (step cap reached, finish line not reached)'}, last chapter ${game.levelManager.currentLevel}, ${((Date.now() - t0) / 1000).toFixed(0)}s`);
 fs.writeFileSync(values.json!, JSON.stringify({ cycle, steps: step, samples }));
 process.exit(0);
 
