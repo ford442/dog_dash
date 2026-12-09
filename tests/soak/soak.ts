@@ -106,7 +106,7 @@ const runtime = await import('../../src/game_runtime');
 const { decorationBudget } = await import('../../src/decoration_budget');
 const { createDefaultRunSeed } = await import('../../src/run_seed');
 const { GhostAction } = await import('../../src/ghost_run/types');
-const { getLevelSpan } = await import('../../src/journey_layout');
+const { getLevelSpan } = await import('../../src/depth_layers');
 
 await composeGameContext({ headless: true });
 const game = runtime.game;
