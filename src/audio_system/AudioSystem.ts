@@ -155,11 +155,24 @@ export class AudioSystem {
         }
     }
 
-    resume() {
+    /**
+     * Resume the context after a user gesture. Resolves true once it is
+     * running, false when the browser keeps it blocked (autoplay policy, iOS
+     * interruption) or audio is unsupported, so callers can tell the player
+     * instead of leaving the game silently mute. Never rejects.
+     */
+    resume(): Promise<boolean> {
         this.init();
-        if (this.ctx && this.ctx.state === 'suspended') {
-            this.ctx.resume();
-        }
+        const ctx = this.ctx;
+        if (!ctx) return Promise.resolve(false);
+        if (ctx.state === 'running') return Promise.resolve(true);
+        // 'interrupted' is Safari's state after a call or lock screen.
+        return ctx.resume().then(() => ctx.state === 'running', () => false);
+    }
+
+    /** Context state for diagnostics and the blocked-audio notice; 'unsupported' when there is no context. */
+    getContextState(): AudioContextState | 'interrupted' | 'unsupported' {
+        return this.ctx ? this.ctx.state : 'unsupported';
     }
 
     /** Silences all output (e.g. behind the GPU device-lost screen). */

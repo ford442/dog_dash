@@ -29,6 +29,7 @@ import { getLevelSpan } from '../depth_layers';
 import { spawnDeferredPrototypeContent, spawnDeferredVideoStars } from './startup';
 import { ensureBestiaryUi, prefetchMetaUi } from '../meta_ui_loader';
 import { restartRun } from './restart_run';
+import { reportAsyncFault } from '../runtime_faults';
 import { parseDebugLevel } from '../debug_system';
 import { setQuantumCompassEnabled } from '../quantum_compass';
 
@@ -170,6 +171,7 @@ export async function startRun(
         game.player.position.x = getLevelSpan(startChapter).startX;
     }
     game.levelManager.startLevel(startChapter);
+    performance.mark('dd:run-started');
 }
 
 export let lastSpaceTapTime = 0;
@@ -213,7 +215,7 @@ export function setupInputBindings(): void {
             createUI({
                 getPlayer: () => game.player,
                 playerState,
-                startLevel: () => { void beginGameplay(); }
+                startLevel: () => { void beginGameplay().catch((error) => reportAsyncFault('start the run', error)); }
             });
             createHeatBar();
             createCoresDisplay();
@@ -271,6 +273,10 @@ export function setupInputBindings(): void {
                         setIsGamePaused(false);
                     });
                     document.body.appendChild(game.bestiaryUI);
+                }).catch((error) => {
+                    // Never leave the game paused behind a panel that failed to open.
+                    setIsGamePaused(false);
+                    reportAsyncFault('open the bestiary', error);
                 });
             }
         }

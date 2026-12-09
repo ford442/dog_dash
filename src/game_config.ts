@@ -98,13 +98,17 @@ export function setIsGamePaused(value: boolean): void {
 
 // --- Error Handling ---
 export function showError(title: string, message: string) {
+    // One fatal screen at a time: a second fault replaces the first.
+    document.getElementById('startup-error')?.remove();
+
     const errorDiv = document.createElement('div');
-    errorDiv.style.position = 'absolute';
-    errorDiv.style.top = '0';
-    errorDiv.style.left = '0';
-    errorDiv.style.width = '100%';
-    errorDiv.style.height = '100%';
-    errorDiv.style.backgroundColor = 'rgba(50, 0, 0, 0.9)';
+    errorDiv.id = 'startup-error';
+    errorDiv.setAttribute('role', 'alertdialog');
+    errorDiv.setAttribute('aria-modal', 'true');
+    errorDiv.setAttribute('aria-label', title);
+    errorDiv.style.position = 'fixed';
+    errorDiv.style.inset = '0';
+    errorDiv.style.backgroundColor = 'rgba(50, 0, 0, 0.92)';
     errorDiv.style.color = 'white';
     errorDiv.style.display = 'flex';
     errorDiv.style.flexDirection = 'column';
@@ -113,6 +117,7 @@ export function showError(title: string, message: string) {
     errorDiv.style.zIndex = '10000'; // Very high z-index to be on top of instructions
     errorDiv.style.padding = '20px';
     errorDiv.style.textAlign = 'center';
+    errorDiv.style.overflow = 'auto';
 
     const h1 = document.createElement('h1');
     h1.textContent = title;
@@ -124,8 +129,20 @@ export function showError(title: string, message: string) {
     p.textContent = message;
     p.style.fontSize = '18px';
     p.style.maxWidth = '600px';
+    p.style.overflowWrap = 'anywhere';
     errorDiv.appendChild(p);
+
+    // A startup fault has no in-page retry: reloading is the only honest one
+    // (one GPU adapter/device per page load). Saved progress is untouched.
+    const reload = document.createElement('button');
+    reload.type = 'button';
+    reload.textContent = 'Reload';
+    reload.style.cssText = 'margin-top: 24px; min-height: 44px; min-width: 120px; padding: 0 22px; '
+        + 'border: none; border-radius: 8px; background: #e94560; color: #fff; font-size: 16px; font-weight: 600; cursor: pointer;';
+    reload.addEventListener('click', () => window.location.reload());
+    errorDiv.appendChild(reload);
 
     document.body.appendChild(errorDiv);
     console.error(`ERROR: ${title} - ${message}`);
 }
+

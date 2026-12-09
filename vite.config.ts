@@ -1,10 +1,26 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 
+/** Commit the bundle is built from; compared with dist/version.json at runtime (src/build_identity.ts). */
+function buildCommit(): string {
+    try {
+        return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    } catch {
+        return '';
+    }
+}
+
 /**
- * Guards the packaged WASM: the AssemblyScript binary must be present, and a
- * research C++ binary left in public/build/ stays out of the artifact unless
+ * Guards the packaged WASM. The AssemblyScript binary is referenced from
+ * src/wasm_loader.ts with `new URL(..., import.meta.url)`, so Vite emits it as
+ * `assets/optimized-<hash>.wasm`: a new binary gets a new URL and an old
+ * index.html can never fetch it. The unversioned copy that `publicDir` also
+ * writes is removed (a returning browser could otherwise keep it for the
+ * host's two-day max-age), and the source map moves next to the hashed binary,
+ * where the `sourceMappingURL` custom section inside the .wasm looks for it.
+ * A research C++ binary left in public/build/ stays out of the artifact unless
  * VITE_CPP_WASM=true asked for it.
  */
 function releaseWasm(): Plugin {
@@ -18,10 +34,23 @@ function releaseWasm(): Plugin {
             keepCpp = config.env.VITE_CPP_WASM === 'true';
         },
         closeBundle() {
-            if (!fs.existsSync(path.join(outDir, 'build/optimized.wasm'))) {
-                throw new Error('build/optimized.wasm is missing from the artifact; run npm run build');
+            const assets = path.join(outDir, 'assets');
+            const hashed = fs.existsSync(assets)
+                ? fs.readdirSync(assets).filter((f) => /^optimized-[\w-]+\.wasm$/.test(f))
+                : [];
+            if (hashed.length !== 1) {
+                throw new Error(
+                    `expected exactly one content-hashed assets/optimized-*.wasm in the artifact, found ${hashed.length}; ` +
+                    'run npm run build (src/wasm_loader.ts must reference the binary via new URL())'
+                );
             }
+            const unversioned = path.join(outDir, 'build/optimized.wasm');
+            const map = path.join(outDir, 'build/optimized.wasm.map');
+            if (fs.existsSync(map)) fs.renameSync(map, path.join(assets, 'optimized.wasm.map'));
+            fs.rmSync(unversioned, { force: true });
             if (!keepCpp) fs.rmSync(path.join(outDir, 'build/game_cpp.wasm'), { force: true });
+            const buildDir = path.join(outDir, 'build');
+            if (fs.existsSync(buildDir) && fs.readdirSync(buildDir).length === 0) fs.rmdirSync(buildDir);
         },
     };
 }
@@ -33,6 +62,9 @@ export default defineConfig({
     base: './',
     publicDir: 'public',
     plugins: [releaseWasm()],
+    define: {
+        __BUILD_ID__: JSON.stringify(buildCommit()),
+    },
     build: {
         target: 'es2022',
         rollupOptions: {
@@ -46,36 +78,6 @@ export default defineConfig({
 
                     if (normalized.includes('/src/audio_system/')) {
                         return 'audio';
-                    }
-
-                    // Post-title meta UI (dynamically imported). Keep bestiary_data eager.
-                    if (
-                        normalized.includes('/src/hub_screen') ||
-                        normalized.includes('/src/main/hub_integration') ||
-                        normalized.includes('/src/crafting_system') ||
-                        (normalized.includes('/src/bestiary') && !normalized.includes('bestiary_data'))
-                    ) {
-                        return 'meta-ui';
-                    }
-
-                    if (normalized.includes('/src/journey_map')) {
-                        return 'journey-map';
-                    }
-
-                    // Victory implementation only — victory_state enum stays in entry.
-                    if (
-                        normalized.includes('/src/victory_system/') &&
-                        !normalized.includes('/victory_state')
-                    ) {
-                        return 'victory';
-                    }
-
-                    // Tutorial implementation — persistence helpers stay in entry.
-                    if (
-                        normalized.includes('/src/tutorial_system/') &&
-                        !normalized.includes('/persistence')
-                    ) {
-                        return 'tutorial';
                     }
 
                     return undefined;

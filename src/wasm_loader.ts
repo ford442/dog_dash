@@ -3,7 +3,7 @@
  * Unified WASM loader for Dog Dash.
  *
  * Supported product backend:
- *   - AssemblyScript (default)  — public/build/optimized.wasm
+ *   - AssemblyScript (default)  — build/optimized.wasm (content-hashed in dist/assets/)
  *     Provides collision, Verlet soft-body physics, and fractal noise —
  *     everything gameplay needs, always built (see docs/WASM_BACKENDS.md).
  *
@@ -196,13 +196,55 @@ function wrapInstance(exports: WasmExports, backend: WasmBackend): WasmHandle {
     };
 }
 
+/**
+ * Content-hashed in a production build (`assets/optimized-<hash>.wasm`), so a
+ * cached index.html from one release can never pair with another release's
+ * binary. Under Vite dev / node tests it is the file URL of build/optimized.wasm.
+ */
+const AS_WASM_URL = new URL('../build/optimized.wasm', import.meta.url).href;
+
+/** Why the last AssemblyScript load failed; null after a success. */
+export type WasmFailureKind = 'no-simd' | 'fetch' | 'instantiate';
+export interface WasmFailure {
+    kind: WasmFailureKind;
+    message: string;
+}
+let lastWasmFailure: WasmFailure | null = null;
+
+/**
+ * 'no-simd' is an expected capability gap (older engines use the JS fallback
+ * quietly); 'fetch' and 'instantiate' mean the shipped binary did not load and
+ * the player should be told. Cleared by the next loadWasm() call.
+ */
+export function getLastWasmFailure(): WasmFailure | null {
+    return lastWasmFailure;
+}
+
 async function loadAssemblyScript(): Promise<WasmHandle> {
     if (!detectWasmSimd()) {
+        lastWasmFailure = { kind: 'no-simd', message: 'WebAssembly SIMD (v128) is not supported by this browser' };
         throw new Error('WebAssembly SIMD (v128) is required for optimized.wasm; using JS collision fallback');
     }
-    const { instance } = await fetchAndInstantiate('./build/optimized.wasm', {
-        env: { abort: () => console.warn('[WASM-AS] abort() called') },
-    });
+    let response: Response;
+    try {
+        response = await fetch(AS_WASM_URL);
+    } catch (err) {
+        lastWasmFailure = { kind: 'fetch', message: err instanceof Error ? err.message : String(err) };
+        throw err;
+    }
+    if (!response.ok) {
+        lastWasmFailure = { kind: 'fetch', message: `HTTP ${response.status} fetching ${AS_WASM_URL}` };
+        throw new Error(lastWasmFailure.message);
+    }
+    let instance: WebAssembly.Instance;
+    try {
+        ({ instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {
+            env: { abort: () => console.warn('[WASM-AS] abort() called') },
+        }));
+    } catch (err) {
+        lastWasmFailure = { kind: 'instantiate', message: err instanceof Error ? err.message : String(err) };
+        throw err;
+    }
     const exports = instance.exports as unknown as WasmExports;
     console.log('✅ AssemblyScript WASM loaded (spatial hash, SIMD=', detectWasmSimd(), ')');
     return wrapInstance(exports, WasmBackend.AssemblyScript);
@@ -251,6 +293,7 @@ export async function loadWasm(backend?: WasmBackend): Promise<WasmHandle | null
             (import.meta as Record<string, any>).env?.VITE_CPP_WASM === 'true');
 
     publishWasmRejectedBreadcrumb(null);
+    lastWasmFailure = null;
     if (useCpp) {
         try {
             const handle = await loadCpp();

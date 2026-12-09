@@ -94,16 +94,49 @@ if (![301, 302, 307, 308].includes(redirect.response.status) || new URL(location
 }
 
 const HEADERS = [
-    'content-type', 'content-encoding', 'cache-control', 'cross-origin-opener-policy',
+    'content-type', 'content-encoding', 'cache-control', 'etag', 'last-modified', 'cross-origin-opener-policy',
     'cross-origin-embedder-policy', 'cross-origin-resource-policy', 'access-control-allow-origin',
     'content-security-policy', 'strict-transport-security',
 ];
-const samples = ['index.html', entries.find(([rel]) => rel.endsWith('.js'))?.[0], 'build/optimized.wasm', 'rocket.glb'];
+
+// ── Release-consistency invariants (docs/DEPLOY.md "Caching") ─────────────────
+// HTML must always revalidate or be short-lived, and the two files that used to
+// be fetched by an unversioned name (the WASM and the rocket model) must carry a
+// content hash, so an index.html from one release can never load another's binary.
+const HASHED = /-[A-Za-z0-9_-]{8,}\.[a-z0-9]+$/;
+const hashedWasm = entries.filter(([rel]) => /^assets\/optimized-[\w-]+\.wasm$/.test(rel));
+const hashedGlb = entries.filter(([rel]) => /^assets\/rocket-[\w-]+\.glb$/.test(rel));
+if (hashedWasm.length !== 1) fail(`expected exactly one content-hashed assets/optimized-*.wasm, found ${hashedWasm.length}`);
+if (hashedGlb.length !== 1) fail(`expected exactly one content-hashed assets/rocket-*.glb, found ${hashedGlb.length}`);
+for (const unversioned of ['build/optimized.wasm', 'rocket.glb']) {
+    if (local.files[unversioned]) fail(`${unversioned} ships under an unversioned name; it must be content-hashed`);
+}
+
+const maxAge = (cc) => /max-age=(\d+)/i.exec(cc ?? '')?.[1];
+const revalidates = (cc) => /no-cache|no-store|must-revalidate/i.test(cc ?? '') || (maxAge(cc) !== undefined && Number(maxAge(cc)) <= 600);
+const advisories = [];
+
+const samples = [
+    'index.html', 'version.json',
+    entries.find(([rel]) => rel.endsWith('.js'))?.[0],
+    hashedWasm[0]?.[0], hashedGlb[0]?.[0],
+];
 for (const rel of samples.filter(Boolean)) {
     const { response } = await get(new URL(rel, base));
     console.log(`\n${rel} -> HTTP ${response.status}`);
     for (const name of HEADERS) console.log(`  ${name}: ${response.headers.get(name) ?? '(not set)'}`);
+    const cc = response.headers.get('cache-control');
+    if ((rel === 'index.html' || rel === 'version.json') && !revalidates(cc)) {
+        fail(`${rel}: cache-control "${cc ?? '(not set)'}" lets a browser reuse it for more than 10 minutes; a stale page would mix releases`);
+    }
+    if (HASHED.test(rel) && !/immutable/i.test(cc ?? '')) {
+        advisories.push(`${rel}: content-hashed but cache-control is "${cc ?? '(not set)'}" (not immutable; safe, just revalidated more often than needed)`);
+    }
+    if (/\.(js|wasm|html)$/.test(rel) && !response.headers.get('content-encoding') && local.files[rel]?.size > 4096) {
+        advisories.push(`${rel}: served without content-encoding (host compression off for this type; ${(local.files[rel].size / 1000).toFixed(1)} kB raw)`);
+    }
 }
+if (advisories.length) console.log(`\nadvisories (do not fail the check):\n  ${advisories.join('\n  ')}`);
 
 if (failures.length) {
     console.error(`\nverify-deploy: ${failures.length} failure(s)\n  ${failures.join('\n  ')}`);

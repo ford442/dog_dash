@@ -93,7 +93,8 @@ export class StardustVortexSystem {
         decorationBudget.register('stardust_vortex', {
             label: 'Stardust Vortex',
             category: 'background3d',
-            maxActive: this.vortexCount
+            // The instanced buffer's real ceiling: chapter configs scale density past DEFAULT_VORTEXES.
+            maxActive: MAX_VORTEXES
         });
 
         this.deactivate();

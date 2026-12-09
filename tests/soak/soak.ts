@@ -1,0 +1,242 @@
+/**
+ * Headless soak: flies the real simulation (real composition root, real
+ * `stepSimulation`, AssemblyScript WASM) through all six chapters, several times
+ * in one process, and checks that heap, live GPU geometries/materials, scene
+ * size and decoration occupancy return to a plateau instead of climbing.
+ *
+ *   npm run soak -- [--cycles 3] [--max-steps 60000] [--json out.json]
+ *
+ * What this is and is not (said plainly, because a soak is easy to oversell):
+ *   - It exercises JS-side streaming/cleanup: spawn, cull, dispose, decoration caps,
+ *     spatial index, WASM linear memory. It has NO GPU: texture/buffer memory on a real
+ *     adapter is not measured here (scripts/perf-capture.mjs reads what a page can).
+ *   - The shipped "restart" is `location.reload()`, which discards the whole heap, so a
+ *     restart cannot retain memory. A "cycle" here re-seeds and restarts chapter 1 inside
+ *     one process, which is a deliberately harsher stress than the product does.
+ *   - Health is refilled every step so the run reaches every chapter. Outcomes are
+ *     meaningless; only plateau behaviour is.
+ *
+ * Needs --expose-gc (the npm script passes it) so heap samples are post-collection.
+ */
+import fs from 'node:fs';
+import { parseArgs } from 'node:util';
+import { installHeadlessEnv } from '../replay/headless_env';
+import { analyzePlateau, type PlateauOptions, type PlateauResult } from './plateau';
+
+const { values } = parseArgs({
+    options: {
+        cycles: { type: 'string', default: '3' },
+        'max-steps': { type: 'string', default: '60000' },
+        json: { type: 'string' },
+        quiet: { type: 'boolean', default: false },
+        /** Internal: run exactly one cycle (--cycle N) in this process and write its samples to --json. */
+        worker: { type: 'boolean', default: false },
+        cycle: { type: 'string', default: '1' },
+    },
+});
+const CYCLES = Number(values.cycles);
+const MAX_STEPS = Number(values['max-steps']);
+const budget = JSON.parse(fs.readFileSync(new URL('../../.github/perf-budget.json', import.meta.url), 'utf8')).soak;
+
+/** A chapter's decoration caps are re-derived on entry; instances from the previous chapter drain as they leave the stream. */
+const SETTLE_STEPS = 600;
+/** In-chapter sampling cadence (10 s of simulated time at 1/60 s). */
+const SAMPLE_EVERY = 1200;
+
+if (!values.worker) {
+    // Driver: every cycle runs in a FRESH process. The product's restart is
+    // location.reload(), which discards the whole heap, and startRun() installs
+    // the journey layout "once per run": re-entering it inside one process is not
+    // a path users can take, so it would measure the harness, not the game.
+    const { spawn } = await import('node:child_process');
+    const os = await import('node:os');
+    const dir = fs.mkdtempSync(`${os.tmpdir()}/soak-`);
+    const t0 = Date.now();
+    const runCycle = (cycle: number) => new Promise<Record<string, unknown>>((resolve, reject) => {
+        const out = `${dir}/cycle-${cycle}.json`;
+        const child = spawn(process.execPath, [...process.execArgv, process.argv[1], '--worker', '--cycle', String(cycle), '--max-steps', String(values['max-steps']), '--json', out, ...(values.quiet ? ['--quiet'] : [])], { stdio: ['ignore', 'inherit', 'inherit'] });
+        child.on('exit', (code) => {
+            if (!fs.existsSync(out)) return reject(new Error(`cycle ${cycle} worker exited ${code} without output`));
+            resolve(JSON.parse(fs.readFileSync(out, 'utf8')));
+        });
+    });
+    // Cycles are independent processes, so they can overlap; heap numbers do not depend on timing.
+    const parallel = Math.max(1, Math.min(Number(CYCLES), os.availableParallelism() - 1));
+    const results: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < CYCLES; i += parallel) {
+        const batch = Array.from({ length: Math.min(parallel, CYCLES - i) }, (_, k) => runCycle(i + k + 1));
+        results.push(...await Promise.all(batch));
+    }
+    const samples = results.flatMap((r) => r.samples as Sample[]);
+    const steps = results.reduce((n, r) => n + (r.steps as number), 0);
+    await report(samples, steps, (Date.now() - t0) / 1000);
+}
+
+if (typeof globalThis.gc !== 'function') {
+    console.error('soak: run with --expose-gc (npm run soak does)');
+    process.exit(2);
+}
+
+installHeadlessEnv();
+const realLog = console.log;
+const realWarn = console.warn;
+const realError = console.error;
+const expected = /Audio not supported|rocket GLB|placeholder rocket|"atan2" is overloaded/;
+console.log = () => {};
+console.warn = (...a: unknown[]) => { if (!expected.test(a.map(String).join(' '))) realWarn(...a); };
+console.error = (...a: unknown[]) => { if (!expected.test(a.map(String).join(' '))) realError(...a); };
+
+const { composeGameContext } = await import('../../src/main/startup');
+const { startRun } = await import('../../src/main/input_bindings');
+const { stepSimulation } = await import('../../src/main/sim_step');
+const { applySimInput } = await import('../../src/main/sim_input');
+const { ensureLevelSystemsForLevel, ensureSlingableSystems } = await import('../../src/level_systems_loader');
+const { onPlayerLoaded } = await import('../../src/player_loader');
+const { playerState, setGameStarted } = await import('../../src/game_config');
+const runtime = await import('../../src/game_runtime');
+const { decorationBudget } = await import('../../src/decoration_budget');
+const { createDefaultRunSeed } = await import('../../src/run_seed');
+const { GhostAction } = await import('../../src/ghost_run/types');
+
+await composeGameContext({ headless: true });
+const game = runtime.game;
+await new Promise<void>((resolve) => onPlayerLoaded(() => resolve()));
+for (let level = 1; level <= 6; level++) {
+    game.saveManager.unlockLevel(level);
+    await ensureLevelSystemsForLevel(level);
+}
+await ensureSlingableSystems();
+setGameStarted(true);
+
+type Sample = {
+    cycle: number;
+    chapter: number;
+    step: number;
+    heapMb: number;
+    wasmMb: number;
+    /** Unique geometries / materials reachable from the scene (the retained-GPU-resource proxy; headless has no renderer counters). */
+    geometries: number;
+    materials: number;
+    sceneObjects: number;
+    decorations: number;
+    decorationsOverCap: string[];
+    overCapDetail: string[];
+    /** At least SETTLE_STEPS since the last chapter change: only settled samples are held to the decoration caps. */
+    settled: boolean;
+};
+
+function sample(cycle: number, chapter: number, step: number, settled: boolean): Sample {
+    globalThis.gc!();
+    globalThis.gc!();
+    let sceneObjects = 0;
+    const geometries = new Set<string>();
+    const materials = new Set<string>();
+    game.scene.traverse((o) => {
+        sceneObjects++;
+        const m = o as unknown as { geometry?: { uuid: string }; material?: { uuid: string } | Array<{ uuid: string }> };
+        if (m.geometry) geometries.add(m.geometry.uuid);
+        if (Array.isArray(m.material)) m.material.forEach((x) => materials.add(x.uuid));
+        else if (m.material) materials.add(m.material.uuid);
+    });
+    const snap = decorationBudget.getSnapshot();
+    return {
+        cycle, chapter, step, settled,
+        heapMb: process.memoryUsage().heapUsed / 2 ** 20,
+        wasmMb: ((game.wasmMemory?.buffer.byteLength) ?? 0) / 2 ** 20,
+        geometries: geometries.size,
+        materials: materials.size,
+        sceneObjects,
+        decorations: snap.reduce((s, d) => s + d.currentActive, 0),
+        decorationsOverCap: snap.filter((d) => d.currentActive > d.maxActive).map((d) => d.id),
+        overCapDetail: snap.filter((d) => d.currentActive > d.maxActive).map((d) => `${d.id} ${d.currentActive}/${d.maxActive} (cycle ${cycle}, chapter ${chapter}, step ${step}${settled ? '' : ', unsettled'})`),
+    };
+}
+
+const samples: Sample[] = [];
+const t0 = Date.now();
+const cycle = Number(values.cycle);
+
+// A distinct, fixed seed per cycle: the soak itself is reproducible.
+const seed = { ...createDefaultRunSeed(), rngSeed: 0x50a4c0de + cycle };
+await startRun(seed, 1, { loadGhost: false });
+let lastChapter = game.levelManager.currentLevel;
+let step = 0;
+let sinceChapter = 0;
+let finished = false;
+while (step < MAX_STEPS && !finished) {
+    playerState.health = playerState.maxHealth;
+    // Hold thrust in a slow wave and keep firing: enough to stream through and cull everything.
+    const climb = Math.floor(step / 90) % 2 === 0;
+    applySimInput((climb ? GhostAction.UP : GhostAction.DOWN) | (step % 6 === 0 ? GhostAction.FIRE : 0));
+    stepSimulation();
+    step++;
+    sinceChapter++;
+    const chapter = game.levelManager.currentLevel;
+    if (chapter !== lastChapter) {
+        // The step the chapter flips: caps were just re-derived, leftovers still draining.
+        samples.push(sample(cycle, lastChapter, step, false));
+        lastChapter = chapter;
+        sinceChapter = 0;
+    } else if (sinceChapter > 0 && sinceChapter % SAMPLE_EVERY === 0) {
+        samples.push(sample(cycle, chapter, step, sinceChapter >= SETTLE_STEPS));
+    }
+    if (playerState.hasWon || (chapter === 6 && game.completedChaptersThisRun.includes(6))) finished = true;
+}
+samples.push(sample(cycle, game.levelManager.currentLevel, step, sinceChapter >= SETTLE_STEPS));
+console.log = realLog;
+realLog(`cycle ${cycle}: ${step} steps${finished ? '' : ' (step cap reached)'}, last chapter ${game.levelManager.currentLevel}, ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+fs.writeFileSync(values.json!, JSON.stringify({ cycle, steps: step, samples }));
+process.exit(0);
+
+async function report(samples: Sample[], totalSteps: number, seconds: number): Promise<never> {
+    const perCycle = (pick: (s: Sample) => number): number[][] =>
+        Array.from({ length: CYCLES }, (_, c) => samples.filter((s) => s.cycle === c + 1).map(pick));
+
+    const heapOpts: PlateauOptions = {
+        tolerance: { absolute: budget.maxHeapGrowthPerCycleMb, relative: 0.05 },
+        maxMonotonicRunCycles: budget.maxMonotonicRunCycles,
+        risePerCycle: 2,
+    };
+    const countOpts: PlateauOptions = { tolerance: { absolute: 8, relative: 0.1 }, maxMonotonicRunCycles: budget.maxMonotonicRunCycles, risePerCycle: 3 };
+
+    const metrics: Record<string, PlateauResult> = {
+        'JS heap (MB, post-GC)': analyzePlateau(perCycle((s) => s.heapMb), heapOpts),
+        'WASM linear memory (MB)': analyzePlateau(perCycle((s) => s.wasmMb), { ...heapOpts, tolerance: { absolute: 1, relative: 0 } }),
+        'scene geometries': analyzePlateau(perCycle((s) => s.geometries), countOpts),
+        'scene materials': analyzePlateau(perCycle((s) => s.materials), countOpts),
+        'scene objects': analyzePlateau(perCycle((s) => s.sceneObjects), countOpts),
+        'decorations active': analyzePlateau(perCycle((s) => s.decorations), countOpts),
+    };
+    const settledOver = samples.filter((s) => s.settled && s.decorationsOverCap.length);
+
+    console.log(`\nsoak: ${CYCLES} cycles (one fresh process each, like a reload), ${totalSteps} fixed steps (${(totalSteps / 60 / 60).toFixed(1)} simulated minutes) in ${seconds.toFixed(0)}s\n`);
+    console.log('metric'.padEnd(26) + 'warm-up band'.padEnd(24) + 'limit'.padEnd(10) + 'per-cycle peak'.padEnd(34) + 'verdict');
+    let failed = false;
+    for (const [name, r] of Object.entries(metrics)) {
+        failed ||= !r.ok;
+        console.log(
+            name.padEnd(26) +
+            `${r.band.min.toFixed(1)}..${r.band.max.toFixed(1)}`.padEnd(24) +
+            r.limit.toFixed(1).padEnd(10) +
+            r.cycles.map((c) => c.max.toFixed(1)).join(' / ').padEnd(34) +
+            (r.ok ? 'plateau' : 'GROWTH'),
+        );
+        for (const v of r.violations) console.log(`    ! ${v}`);
+    }
+    // Within-cycle shape: the one place a real in-page leak can hide (chapter to chapter, no reload).
+    for (let c = 1; c <= CYCLES; c++) {
+        const own = samples.filter((s) => s.cycle === c);
+        const byChapter = new Map<number, Sample[]>();
+        for (const s of own) byChapter.set(s.chapter, [...(byChapter.get(s.chapter) ?? []), s]);
+        const line = [...byChapter.entries()].map(([ch, ss]) => `ch${ch} ${Math.max(...ss.map((x) => x.heapMb)).toFixed(0)}MB/${Math.max(...ss.map((x) => x.sceneObjects))}obj`).join('  ');
+        console.log(`cycle ${c} peak per chapter: ${line}`);
+    }
+    if (settledOver.length) {
+        failed = true;
+        console.log('decoration budgets exceeded their caps after the chapter settled:');
+        for (const d of [...new Set(settledOver.flatMap((x) => x.overCapDetail))]) console.log(`    ! ${d}`);
+    } else console.log(`decoration budgets: no cap exceeded at any settled sample (${samples.filter((s) => s.settled).length} samples; transitional drain after a cap drop is not counted)`);
+
+    if (values.json) fs.writeFileSync(values.json, `${JSON.stringify({ cycles: CYCLES, totalSteps, samples, metrics }, null, 2)}\n`);
+    process.exit(failed ? 1 : 0);
+}

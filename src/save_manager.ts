@@ -8,6 +8,7 @@ import {
     createEmptyInventory,
     normalizeInventory
 } from './resource_inventory';
+import { showNotice, dismissNotice } from './status_notice';
 
 export interface PlayerUpgrades {
     maxHealthBonus: number;      // +0 to +2 (max 5 total health)
@@ -82,6 +83,38 @@ export interface SaveData {
 }
 
 const SAVE_KEY = 'dog_dash_save_v1';
+/** Where an unreadable save is parked (instead of being overwritten by the fresh one). */
+export const CORRUPT_BACKUP_KEY = `${SAVE_KEY}.corrupt`;
+/** One save's worth of play time can never exceed this; a larger gap is a sleeping/hidden tab. */
+const MAX_PLAY_TIME_STEP_S = 600;
+/** No real save has this much play time (about 3 years); bigger values are the pre-fix `Date.now()` bug. */
+const MAX_PLAUSIBLE_PLAY_TIME_S = 1e8;
+
+export type StorageWriteState = 'ok' | 'full' | 'unavailable';
+export interface PersistenceStatus {
+    /** Can this page write the save right now? */
+    write: StorageWriteState;
+    /** True when an unreadable save was set aside at load and a fresh one started. */
+    recoveredFromCorruptSave: boolean;
+}
+
+function isQuotaError(error: unknown): boolean {
+    const e = error as { name?: string; code?: number; message?: string } | null;
+    return !!e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED'
+        || e.code === 22 || e.code === 1014 || /quota/i.test(e.message ?? ''));
+}
+
+function downloadText(filename: string, text: string): void {
+    if (typeof document === 'undefined') return;
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 const CURRENT_VERSION = '1.0';
 
 const DEFAULT_UPGRADES: PlayerUpgrades = {
@@ -159,30 +192,123 @@ function normalizeLastRun(raw: unknown): LastRunSummary | undefined {
     return { seed, distance, endedAt };
 }
 
+/** Fill stats defaults; drop a play-time total no real save can have (the old Date.now() bug). */
+function normalizeStats(defaults: GameStats, raw: unknown): GameStats {
+    const merged = { ...defaults, ...((raw && typeof raw === 'object') ? raw as Partial<GameStats> : {}) };
+    const time = Number(merged.totalPlayTime);
+    merged.totalPlayTime = Number.isFinite(time) && time >= 0 && time <= MAX_PLAUSIBLE_PLAY_TIME_S ? time : 0;
+    return merged;
+}
+
 export class SaveManager {
     private data: SaveData;
-    private lastSaveTime: number = 0;
+    private lastSaveTime: number = Date.now();
+    private writeState: StorageWriteState = 'ok';
+    private recovered = false;
+    /** Raw text of the unreadable save, kept so the player can download it. */
+    private corruptRaw: string | null = null;
 
     constructor() {
         this.data = this.loadOrCreate();
     }
 
+    /** Whether saving works right now and whether this load set a corrupt save aside. */
+    getPersistenceStatus(): PersistenceStatus {
+        return { write: this.writeState, recoveredFromCorruptSave: this.recovered };
+    }
+
     private loadOrCreate(): SaveData {
+        let saved: string | null;
         try {
-            const saved = localStorage.getItem(SAVE_KEY);
-            if (saved) {
-                const parsed = JSON.parse(saved);
+            saved = localStorage.getItem(SAVE_KEY);
+        } catch (e) {
+            // Blocked storage (private mode, disabled cookies, sandboxed iframe): play on, in memory.
+            this.markUnavailable(e);
+            return this.createNewSave();
+        }
+        if (saved) {
+            try {
+                const parsed: unknown = JSON.parse(saved);
+                if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                    throw new Error('save is not an object');
+                }
                 // Migrate old saves
-                if (parsed.version !== CURRENT_VERSION) {
+                if ((parsed as { version?: unknown }).version !== CURRENT_VERSION) {
                     return this.migrateSave(parsed);
                 }
                 return this.normalizeSave(parsed);
+            } catch (e) {
+                this.quarantineCorruptSave(saved, e);
             }
-        } catch (e) {
-            console.warn('Failed to load save:', e);
         }
-        
+
         return this.createNewSave();
+    }
+
+    /**
+     * An unreadable save used to be replaced by a fresh one on the next write,
+     * destroying whatever was recoverable. Park the raw text first, and tell the player.
+     */
+    private quarantineCorruptSave(raw: string, cause: unknown): void {
+        console.error('Save could not be read; keeping a backup and starting fresh:', cause);
+        this.recovered = true;
+        this.corruptRaw = raw;
+        try {
+            localStorage.setItem(CORRUPT_BACKUP_KEY, raw);
+        } catch (e) {
+            console.warn('Could not store the corrupt-save backup:', e);
+        }
+        showNotice({
+            id: 'save-recovered',
+            kind: 'warning',
+            title: 'Your saved progress could not be read',
+            message: 'A fresh save was started and the unreadable one was kept as a backup in this browser. '
+                + 'Download it if you want to try to recover it.',
+            actions: [{ label: 'Download backup', onClick: () => downloadText('space-dash-save-backup.json', raw) }],
+            dismissible: true
+        });
+    }
+
+    private markUnavailable(cause: unknown): void {
+        if (this.writeState === 'unavailable') return;
+        console.warn('Save storage is unavailable:', cause);
+        this.writeState = 'unavailable';
+        showNotice({
+            id: 'save-storage',
+            kind: 'warning',
+            title: 'Progress cannot be saved in this browser',
+            message: 'Browser storage is blocked (private mode or a privacy setting). You can keep playing, '
+                + 'but progress is lost when this tab closes.',
+            dismissible: true
+        });
+    }
+
+    private markFull(cause: unknown): void {
+        if (this.writeState === 'full') return;
+        console.error('Save storage is full:', cause);
+        this.writeState = 'full';
+        showNotice({
+            id: 'save-storage',
+            kind: 'error',
+            title: 'Browser storage is full',
+            message: 'Progress cannot be saved until space is freed (clear site data for other sites, or this one). '
+                + 'Export your save now so it is not lost.',
+            actions: [{ label: 'Export save', onClick: () => downloadText('space-dash-save.json', JSON.stringify(this.data)) }],
+            dismissible: true
+        });
+    }
+
+    private markWritable(): void {
+        if (this.writeState === 'ok') return;
+        this.writeState = 'ok';
+        dismissNotice('save-storage');
+        showNotice({
+            id: 'save-storage-ok',
+            kind: 'info',
+            title: 'Saving works again',
+            message: 'Your progress is being saved.',
+            autoDismissMs: 4000
+        });
     }
 
     private createNewSave(): SaveData {
@@ -211,7 +337,7 @@ export class SaveManager {
             ...base,
             ...raw,
             upgrades: { ...base.upgrades, ...(raw?.upgrades || {}) },
-            stats: { ...base.stats, ...(raw?.stats || {}) },
+            stats: normalizeStats(base.stats, raw?.stats),
             unlockedLevels: Array.isArray(raw?.unlockedLevels) ? raw.unlockedLevels : base.unlockedLevels,
             discoveredSpecies: Array.isArray(raw?.discoveredSpecies) ? raw.discoveredSpecies : [],
             catalogedCreatures: Array.isArray(raw?.catalogedCreatures) ? raw.catalogedCreatures : [],
@@ -248,14 +374,20 @@ export class SaveManager {
     }
 
     save(): boolean {
+        const now = Date.now();
+        // Elapsed since the previous save, never negative and never more than a
+        // sleeping tab's worth. (This used to start from 0, so the first save of
+        // every page load added ~56 years of "play time".)
+        const elapsed = Math.min(Math.max((now - this.lastSaveTime) / 1000, 0), MAX_PLAY_TIME_STEP_S);
+        this.data.stats.totalPlayTime += elapsed;
+        this.lastSaveTime = now;
         try {
-            this.data.stats.totalPlayTime += (Date.now() - this.lastSaveTime) / 1000;
-            this.lastSaveTime = Date.now();
-            
             localStorage.setItem(SAVE_KEY, JSON.stringify(this.data));
+            this.markWritable();
             return true;
         } catch (e) {
-            console.error('Failed to save:', e);
+            if (isQuotaError(e)) this.markFull(e);
+            else this.markUnavailable(e);
             return false;
         }
     }
@@ -568,7 +700,11 @@ export class SaveManager {
     // Reset
     hardReset() {
         this.data = this.createNewSave();
-        localStorage.removeItem(SAVE_KEY);
+        try {
+            localStorage.removeItem(SAVE_KEY);
+        } catch (e) {
+            this.markUnavailable(e);
+        }
     }
 
     // Export/Import for backup
@@ -580,8 +716,9 @@ export class SaveManager {
         try {
             const data = JSON.parse(json);
             // Validate structure
-            if (data.cores !== undefined && data.upgrades && data.stats) {
-                this.data = data;
+            if (data && typeof data === 'object' && data.cores !== undefined && data.upgrades && data.stats) {
+                // Through normalize: an import with missing fields used to become the live save as-is.
+                this.data = this.normalizeSave(data);
                 this.save();
                 return true;
             }

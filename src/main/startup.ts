@@ -28,7 +28,8 @@ import { shouldShowTutorial } from '../tutorial_system/persistence';
 import { applyCraftedLoadout } from './loadout';
 import { ShakeType } from '../juice_effects';
 import { hasDebugUrlFlag } from '../renderer_mode';
-import { loadWasm as loadWasmModule } from '../wasm_loader';
+import { getLastWasmFailure, loadWasm as loadWasmModule } from '../wasm_loader';
+import { showNotice } from '../status_notice';
 import { getGpuChores } from '../gpu_chores';
 import { WebGpuBootError } from '../renderer_mode';
 import { jellyMossSoftBody } from '../jelly_moss_softbody';
@@ -73,6 +74,20 @@ async function loadWasm(): Promise<void> {
     } else {
         game.wasmBackend = null;
         game.spatialIndex.bindWasm(null);
+        const failure = getLastWasmFailure();
+        if (failure && failure.kind !== 'no-simd') {
+            // The binary was shipped but did not load: collision runs on the JS
+            // fallback. Playable, so a warning, not a fatal screen.
+            showNotice({
+                id: 'wasm-fallback',
+                kind: 'warning',
+                title: 'Physics acceleration did not load',
+                message: `The game is using its slower compatibility path (${failure.message}). `
+                    + 'Reload to try again; saved progress is kept.',
+                actions: [{ label: 'Reload', onClick: () => window.location.reload() }],
+                dismissible: true
+            });
+        }
     }
     jellyMossSoftBody.bindWasm(handle);
     biomeNoise.bindWasm(handle);
