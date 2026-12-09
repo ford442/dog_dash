@@ -38,8 +38,13 @@ const CYCLES = Number(values.cycles);
 const MAX_STEPS = Number(values['max-steps']);
 const budget = JSON.parse(fs.readFileSync(new URL('../../.github/perf-budget.json', import.meta.url), 'utf8')).soak;
 
-/** A chapter's decoration caps are re-derived on entry; instances from the previous chapter drain as they leave the stream. */
-const SETTLE_STEPS = 600;
+/**
+ * A chapter's decoration caps are re-derived on entry; instances from the previous chapter are
+ * obstacles that drain only as the rocket flies past them (void_root_ball took ~2000 steps in the
+ * measured run, always drained). 3600 steps = 60 s of flight: an excess still present after
+ * that is a leak, not a drain.
+ */
+const SETTLE_STEPS = 3600;
 /** In-chapter sampling cadence (10 s of simulated time at 1/60 s). */
 const SAMPLE_EVERY = 1200;
 
