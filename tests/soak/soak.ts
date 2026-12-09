@@ -32,6 +32,8 @@ const { values } = parseArgs({
         /** Internal: run exactly one cycle (--cycle N) in this process and write its samples to --json. */
         worker: { type: 'boolean', default: false },
         cycle: { type: 'string', default: '1' },
+        /** Diagnostic: print which scene object kinds grew since the previous sample (worker only). */
+        histogram: { type: 'boolean', default: false },
     },
 });
 const CYCLES = Number(values.cycles);
@@ -130,7 +132,20 @@ type Sample = {
     settled: boolean;
 };
 
+let lastHistogram = new Map<string, number>();
+function printHistogram(step: number): void {
+    const now = new Map<string, number>();
+    game.scene.traverse((o) => {
+        const key = `${o.type}:${o.name || o.constructor.name}`;
+        now.set(key, (now.get(key) ?? 0) + 1);
+    });
+    const grew = [...now.entries()].map(([k, n]) => [k, n - (lastHistogram.get(k) ?? 0), n] as const).filter(([, d]) => d > 20).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    realLog(`  step ${step} x=${game.player?.position.x.toFixed(0)} boss=${playerState.bossActive} growth: ${grew.map(([k, d, n]) => `${k} +${d} (${n})`).join(', ') || 'none'}`);
+    lastHistogram = now;
+}
+
 function sample(cycle: number, chapter: number, step: number, settled: boolean): Sample {
+    if (values.histogram) printHistogram(step);
     globalThis.gc!();
     globalThis.gc!();
     let sceneObjects = 0;
