@@ -236,6 +236,29 @@ export class OrbManager {
         this.orbCount = 0;
     }
 
+    /**
+     * Drop orbs that can no longer matter: already collected (hidden, kept only "to clean up
+     * later") or left behind the rocket. Orbs spawn about once a second for the whole run and
+     * each carries a point light and several meshes, so without this they grow without bound
+     * (measured: 686 stale orbs by the end of the journey) and every one is still iterated and
+     * hashed each sim step.
+     *
+     * Call it right before `collectSpatial`: hit indices are positions in `orbs`, so the array
+     * must not change between the spatial fill and the collection query of the same step.
+     */
+    cullStale(playerX: number, buffer: number = 40): number {
+        let removed = 0;
+        for (let i = this.orbs.length - 1; i >= 0; i--) {
+            const orb = this.orbs[i];
+            if (orb.collected || orb.mesh.position.x < playerX - buffer) {
+                orb.destroy(this.scene);
+                this.orbs.splice(i, 1);
+                removed++;
+            }
+        }
+        return removed;
+    }
+
     /** Clean up collected orbs that are far behind player */
     cleanupOrbsBehind(playerX: number, buffer: number = 20): void {
         for (let i = this.orbs.length - 1; i >= 0; i--) {

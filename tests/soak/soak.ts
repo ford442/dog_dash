@@ -107,6 +107,19 @@ const { decorationBudget } = await import('../../src/decoration_budget');
 const { createDefaultRunSeed } = await import('../../src/run_seed');
 const { GhostAction } = await import('../../src/ghost_run/types');
 const { getLevelSpan } = await import('../../src/depth_layers');
+if (process.env.SOAK_HIST_DUMP) {
+    // Diagnostic only: remember which source line added every PointLight, to name the owner of leftovers.
+    const THREE = await import('three');
+    const add = THREE.Object3D.prototype.add;
+    THREE.Object3D.prototype.add = function (this: unknown, ...objects: Array<{ isPointLight?: boolean; userData: Record<string, unknown> }>) {
+        for (const o of objects) {
+            if ((o?.isPointLight || (o as { isGroup?: boolean })?.isGroup) && !o.userData.__site) {
+                o.userData.__site = (new Error().stack ?? '').split('\n').slice(2, 7).map((l) => l.replace(/^\s*at\s+/, '').replace(/\(?file:\/\/.*?\/src\//, '(')).join(' < ');
+            }
+        }
+        return add.apply(this as never, objects as never) as never;
+    } as typeof add;
+}
 
 await composeGameContext({ headless: true });
 const game = runtime.game;
@@ -144,6 +157,34 @@ function printHistogram(step: number): void {
     });
     const grew = [...now.entries()].map(([k, n]) => [k, n - (lastHistogram.get(k) ?? 0), n] as const).filter(([, d]) => d > 20).sort((a, b) => b[1] - a[1]).slice(0, 8);
     realLog(`  step ${step} x=${game.player?.position.x.toFixed(0)} boss=${playerState.bossActive} growth: ${grew.map(([k, d, n]) => `${k} +${d} (${n})`).join(', ') || 'none'}`);
+    if (process.env.SOAK_HIST_DUMP) {
+        // Where do the anonymous accumulators live, and are they left behind the rocket?
+        const px = game.player?.position.x ?? 0;
+        const v = new (game.player!.position.constructor as new () => { x: number })();
+        const siteCounts = new Map<string, number>();
+        const stale: Record<string, { n: number; behind: number; parents: Record<string, number> }> = {};
+        game.scene.traverse((o) => {
+            if (o.type !== 'PointLight' && !(o.type === 'Mesh' && !o.name) && !(o.type === 'Group' && !o.name)) return;
+            (o as unknown as { getWorldPosition(t: unknown): unknown }).getWorldPosition(v);
+            const e = (stale[o.type] ??= { n: 0, behind: 0, parents: {} });
+            e.n++;
+            if (v.x < px - 250) {
+                e.behind++;
+                let owner: { userData: { __site?: string }; parent: unknown } | null = o as never;
+                while (owner && !owner.userData.__site) owner = owner.parent as never;
+                const site = owner?.userData.__site ? `[${o.type}] ${owner.userData.__site}` : undefined;
+                if (site) siteCounts.set(site, (siteCounts.get(site) ?? 0) + 1);
+            }
+            const pk = `${o.parent?.type}:${o.parent?.name || o.parent?.constructor.name}`;
+            e.parents[pk] = (e.parents[pk] ?? 0) + 1;
+        });
+        for (const [site, n] of [...siteCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6)) realLog(`    stale light/group x${n} added by: ${site.slice(0, 330)}`);
+        for (const [k, e] of Object.entries(stale)) {
+            const top = Object.entries(e.parents).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([n, c]) => `${n}=${c}`).join(' ');
+            realLog(`    ${k}: ${e.n} total, ${e.behind} more than 250 behind the rocket (x=${px.toFixed(0)}); parents: ${top}`);
+        }
+    }
+    if (process.env.SOAK_HIST_DUMP) fs.writeFileSync(`${process.env.SOAK_HIST_DUMP}.${step}.json`, JSON.stringify(Object.fromEntries(now)));
     lastHistogram = now;
 }
 
@@ -222,7 +263,7 @@ async function report(samples: Sample[], totalSteps: number, seconds: number): P
         maxMonotonicRunCycles: budget.maxMonotonicRunCycles,
         risePerCycle: 2,
     };
-    const countOpts: PlateauOptions = { tolerance: { absolute: 8, relative: 0.1 }, maxMonotonicRunCycles: budget.maxMonotonicRunCycles, risePerCycle: 3 };
+    const countOpts: PlateauOptions = { tolerance: { absolute: 8, relative: 0.1 }, maxMonotonicRunCycles: budget.maxMonotonicRunCycles, risePerCycle: 3, risePerCycleRelative: 0.02 };
 
     const metrics: Record<string, PlateauResult> = {
         'JS heap (MB, post-GC)': analyzePlateau(perCycle((s) => s.heapMb), heapOpts),

@@ -170,6 +170,8 @@ export function updateLoopWorld(delta: number, time: number): void {
         if (game.debugSystem.isEnabled('industrialGeo')) {
             game.industrialGeometryManager.update(time);
         }
+        // Release tunnel sections already flown past (not gated by the debug toggle: it is memory, not art).
+        if (player) game.industrialGeometryManager.cullBehind?.(player.position.x);
     
         // SWARM #3: Update Dreamy Environments
         if (player) {

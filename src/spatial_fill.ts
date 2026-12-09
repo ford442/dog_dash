@@ -22,6 +22,8 @@ export function rebuildGameplaySpatialHash(
         index.add(c.position.x, c.position.y, c.position.z, 5.0, CollisionLayer.Spore, i, 'spore');
     }
 
+    // Before the fill: hit indices are array positions, so cull while nothing holds one.
+    if (game.player) game.orbManager.cullStale(game.player.position.x);
     game.orbManager.collectSpatial(index);
     game.creatureManager.collectSpatial(index);
 

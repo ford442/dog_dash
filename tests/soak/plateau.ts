@@ -16,6 +16,12 @@ export interface PlateauOptions {
     maxMonotonicRunCycles: number;
     /** Smallest per-cycle rise that counts toward a monotonic run. */
     risePerCycle: number;
+    /**
+     * Also ignore rises under this fraction of the previous end-of-cycle value. Cycles use different
+     * seeds, so their end states differ by content alone (a few percent for scene counts); the
+     * absolute `risePerCycle` is too tight for counts in the thousands.
+     */
+    risePerCycleRelative?: number;
 }
 
 export interface CycleStats {
@@ -58,9 +64,11 @@ export function analyzePlateau(series: number[][], options: PlateauOptions): Pla
     // Sustained monotonic growth across cycles, even when each rise is under the band tolerance.
     let run = 0;
     for (let i = 1; i < cycles.length; i++) {
-        run = cycles[i]!.end - cycles[i - 1]!.end > options.risePerCycle ? run + 1 : 0;
+        const prev = cycles[i - 1]!.end;
+        const floor = Math.max(options.risePerCycle, (options.risePerCycleRelative ?? 0) * prev);
+        run = cycles[i]!.end - prev > floor ? run + 1 : 0;
         if (run >= options.maxMonotonicRunCycles) {
-            violations.push(`end-of-cycle value rose by more than ${options.risePerCycle} for ${run} cycles in a row (cycle ${i + 1})`);
+            violations.push(`end-of-cycle value rose by more than ${options.risePerCycle}${options.risePerCycleRelative ? ` (or ${(options.risePerCycleRelative * 100).toFixed(0)}%, the noise floor)` : ''} for ${run} cycles in a row (cycle ${i + 1})`);
             break;
         }
     }

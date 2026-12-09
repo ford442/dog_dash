@@ -10,6 +10,8 @@ export class IndustrialGeometryManager {
     private readonly blastDoors: THREE.Group[] = [];
     private readonly whaleRibSections: THREE.Group[] = [];
     private readonly barnacles: THREE.Mesh[] = [];
+    /** Every streamed section, in spawn order, so the ones left behind can be released. */
+    private readonly sections: THREE.Group[] = [];
 
     constructor(scene: THREE.Scene) {
         this.scene = scene;
@@ -75,6 +77,7 @@ export class IndustrialGeometryManager {
         };
 
         this.scene.add(group);
+        this.sections.push(group);
         return group;
     }
 
@@ -132,12 +135,46 @@ export class IndustrialGeometryManager {
 
         this.scene.add(group);
         this.whaleRibSections.push(group);
+        this.sections.push(group);
         return group;
     }
 
     update(time: number) {
         this.updatePistons(time);
         this.updateBlastDoors(time);
+    }
+
+    /**
+     * Release sections the rocket has flown past. Sections are streamed in ahead of the camera
+     * for the whole of a tunnel chapter and each owns its own geometries and materials, so
+     * without this the scene, the per-frame animation lists and GPU resources only ever grow
+     * (measured: ~2,000 tunnel meshes still in the scene at the end of the journey).
+     * `buffer` is generous: the camera never looks further back than a couple of sections.
+     */
+    cullBehind(playerX: number, buffer = 60): number {
+        let removed = 0;
+        const gone = new Set<THREE.Object3D>();
+        for (let i = this.sections.length - 1; i >= 0; i--) {
+            const section = this.sections[i];
+            if (section.position.x >= playerX - buffer) continue;
+            this.scene.remove(section);
+            section.traverse((child) => {
+                gone.add(child);
+                const mesh = child as THREE.Mesh;
+                mesh.geometry?.dispose();
+                const material = mesh.material;
+                if (Array.isArray(material)) material.forEach((m) => m.dispose());
+                else material?.dispose();
+            });
+            this.sections.splice(i, 1);
+            removed++;
+        }
+        if (removed > 0) {
+            for (const list of [this.pistons, this.blastDoors, this.whaleRibSections, this.barnacles] as Array<THREE.Object3D[]>) {
+                for (let i = list.length - 1; i >= 0; i--) if (gone.has(list[i])) list.splice(i, 1);
+            }
+        }
+        return removed;
     }
 
     private createPiston(xOffset: number, tunnelHeight: number): THREE.Group {

@@ -155,9 +155,47 @@ renderer moved to WebGPU. It is retired: **do not assume any fixed band**. Deriv
      column is the only way to see GPU memory itself; record it by hand next to the trace.
 
 **Restart cannot retain memory.** `restartRun()` is `location.reload()` (pause menu, game over,
-finish screen), so a "restart cycle" starts from a fresh heap and a fresh GPU device. Growth that
-matters is chapter-to-chapter within one page load. The soak's in-process re-seeding is therefore a
-harsher stress than anything a player can do.
+finish screen, hub), so a "restart cycle" starts from a fresh heap and a fresh GPU device. The soak
+therefore runs **each cycle in its own process**, which is what a restart is. (An earlier version
+re-entered `startRun()` inside one process; that is not a path a player can take, and it produced
+"growth" that was the harness's, so it was discarded.) Growth that matters is chapter-to-chapter
+within one page load, and the soak prints that per chapter.
+
+**What the soak found (and what fixed it).** A cycle ends at the journey's end (x = 5200), as the
+finish check does in the product. Measured on this container, headless, no GPU, 3 cycles:
+
+| Metric (peak per cycle) | Before | After |
+|---|---:|---:|
+| JS heap, post-GC | 140 / 137 / 138 MB | 98 / 95 / 95 MB |
+| Scene objects | 15,248 / 14,595 / 14,718 | 7,795 / 7,147 / 7,296 |
+| Scene geometries | 8,151 / 7,945 / 7,999 | 4,854 / 4,509 / 4,612 |
+| WASM linear memory | 8 / 4 / 8 to 16 MB | 1 / 1 / 1 MB |
+| `PointLight`s in the scene at the finish | 784 | 50 |
+| Journey simulation time | 150 s | 100 s |
+
+Two real leaks, both invisible to a short play-test and both present before this release:
+
+1. **`CollectibleOrb`s were never removed** (`OrbManager.cleanupOrbsBehind` existed and was never
+   called; collected orbs were only hidden). Orbs spawn about once a second and each carries a point
+   light plus several meshes, so a full journey left ~690 live point lights and thousands of meshes in
+   the scene, and `orbManager.update`, the spatial fill and collection scanned all of them every sim
+   step. Fixed with `OrbManager.cullStale`, called before the spatial fill.
+2. **Tunnel sections were never released** (`IndustrialGeometryManager`: industrial and whale-rib
+   chapters stream sections ahead of the camera, each with its own geometries/materials, and nothing
+   removed them). Fixed with `IndustrialGeometryManager.cullBehind`.
+
+After both, scene objects still rise from ~5.5k (chapter 1) to ~7.5k (chapter 6) in a run, which is
+the later chapters having more content, not accumulation: a run started directly at chapter 6 has
+about 8k objects. Treat that gradient as the baseline to beat, not as proof of zero retention.
+
+**What the soak cannot say.** It has no GPU: texture/buffer memory on a real adapter is not measured,
+and the headless run does not render, so retained *GPU* resources are inferred from unique
+geometries/materials reachable from the scene. The WebGPU memory band for a device must still come
+from `perf:capture` + Chrome Task Manager on that device. Decoration caps are judged only after a
+chapter has settled (3600 steps): when a chapter lowers a cap, instances from the previous chapter are
+obstacles that drain as the rocket flies past them (`void_root_ball` took about 2000 steps, always
+drained). Cycle ends differ by a few percent from the seed alone, so the monotonic-rise rule has a
+2 % relative floor for counts.
 
 - `src/candy_materials.ts` — `trackMaterial` / `cacheKey` / `estimateCandyMaterialCost` / `disposeCandyMaterial`
 
