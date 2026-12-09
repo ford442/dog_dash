@@ -33,6 +33,10 @@ import type { GeologicalSpawners, GeologicalCounts, LevelManagerOptions, LevelEn
 import { applyEnvironmentPlugins } from './environment_plugins';
 import { maybeStreamFoliage, populateZone } from './foliage_streaming';
 import { areLevelSystemsLoaded, ensureLevelSystemsForLevel } from '../level_systems_loader';
+import { reportAsyncFault } from '../runtime_faults';
+
+/** Wall-clock pause before a failed chapter-chunk download is retried (network, not gameplay timing). */
+const CHAPTER_LOAD_RETRY_MS = 5000;
 
 export class LevelManager {
     currentLevel: number;
@@ -557,6 +561,13 @@ export class LevelManager {
                 if (this.pendingLevelStart !== nextLevel) return;
                 this.pendingLevelStart = null;
                 this.startLevel(nextLevel);
+            }).catch((error) => {
+                // The chapter's chunk did not download. Say so, and let the next
+                // sim step try again after a pause (a blip should not need a reload).
+                reportAsyncFault('load the next chapter', error);
+                setTimeout(() => {
+                    if (this.pendingLevelStart === nextLevel) this.pendingLevelStart = null;
+                }, CHAPTER_LOAD_RETRY_MS);
             });
         }
     }

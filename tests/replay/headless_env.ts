@@ -110,8 +110,12 @@ export function installHeadlessEnv(): void {
     g.fetch = async (input: unknown) => {
         const url = typeof input === 'string' ? input : (input as { url: string }).url;
         if (url.endsWith('.wasm')) {
-            const rel = url.replace(/^\.?\//, '');
-            const bytes = readFileSync(join(PUBLIC_DIR, rel));
+            // The shipped loader resolves the binary with new URL(..., import.meta.url): a
+            // file: URL here, a content-hashed assets/ URL in the browser build. The legacy
+            // './build/x.wasm' form (research C++ binary) still maps into public/.
+            const bytes = url.startsWith('file:')
+                ? readFileSync(fileURLToPath(url))
+                : readFileSync(join(PUBLIC_DIR, url.replace(/^\.?\//, '')));
             return new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/wasm' } });
         }
         throw new Error(`[headless] no network: ${url}`);

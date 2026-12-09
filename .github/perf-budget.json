@@ -1,0 +1,54 @@
+{
+  "_readme": "Numerical budgets enforced by scripts/check-bundle-budget.mjs (bundle) and scripts/perf-capture.mjs --check (devices). Sizes are gzip kB (1 kB = 1000 bytes, zlib default level, the number `vite build` prints). Lower a ceiling when you shrink something; raising one needs a reviewed exception recorded in docs/PERFORMANCE_BUDGETS.md.",
+  "bundle": {
+    "entryGzipKb": 215.0,
+    "vendorGzipKb": 331.7,
+    "initialJsGzipKb": 563.5,
+    "initialJsRequests": 3,
+    "maxInitialChunkRawKb": 1190,
+    "assetRawKb": {
+      "optimized-*.wasm": 13,
+      "rocket-*.glb": 702
+    },
+    "forbiddenInInitialLoad": [
+      "hub_integration", "hub_screen", "journey_map", "journey-map", "victory_system",
+      "tutorial_system", "meta-ui", "bestiary", "crafting_system", "architect", "endless",
+      "lost_sector", "asset_gallery", "zod"
+    ]
+  },
+  "baselineBeforeRelease4": {
+    "entryGzipKb": 176.57,
+    "vendorGzipKb": 331.7,
+    "initialJsGzipKb": 599.07,
+    "initialJsRequests": 7,
+    "note": "Measured at f546e69 on Node 24.14.1. The issue's inspected CI figure for the entry was 176.47 kB; HEAD was already 0.10 kB over it."
+  },
+  "devices": {
+    "desktop": {
+      "description": "Reference desktop: discrete or recent integrated GPU, AC power, 1920x1080 @ DPR 1, cable/Wi-Fi",
+      "frameTimeP95Ms": 16.7,
+      "frameTimeP99Ms": 25,
+      "longTasksOver50MsPerMinute": 6,
+      "timeToTitleMs": 2500,
+      "timeToPlayableMs": 4500,
+      "initialTransferKb": 1500,
+      "jsHeapGrowthAfterWarmupMb": 40
+    },
+    "constrained": {
+      "description": "Constrained device: mid-range phone/tablet or low-power laptop on battery saver, 390x844 @ DPR 2-3, throttled 4G",
+      "frameTimeP95Ms": 33.3,
+      "frameTimeP99Ms": 50,
+      "longTasksOver50MsPerMinute": 20,
+      "timeToTitleMs": 6000,
+      "timeToPlayableMs": 11000,
+      "initialTransferKb": 1500,
+      "jsHeapGrowthAfterWarmupMb": 40
+    }
+  },
+  "soak": {
+    "warmupChapters": 6,
+    "cycles": 3,
+    "maxHeapGrowthPerCycleMb": 8,
+    "maxMonotonicRunCycles": 2
+  }
+}

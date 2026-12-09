@@ -9,6 +9,19 @@ export const keys = {
     extract: false
 };
 
+/**
+ * Release every held key. A `keyup` is never delivered to a hidden or
+ * unfocused tab, so without this a key held while alt-tabbing keeps steering
+ * or thrusting the ship until it is pressed again.
+ */
+export function resetHeldKeys(): void {
+    keys.left = false;
+    keys.right = false;
+    keys.jump = false;
+    keys.run = false;
+    keys.extract = false;
+}
+
 type UIOptions = {
     getPlayer: () => THREE.Group | null;
     playerState: { health: number; maxHealth: number; distanceToMoon: number };

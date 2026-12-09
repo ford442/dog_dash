@@ -8,6 +8,7 @@ import { ShakeType } from '../juice_effects';
 import { getMaterialDisplayName, getMaterialColor } from '../resource_inventory';
 import { recordChapterComplete } from '../journey_progress';
 import { openHubScreenLazy } from '../meta_ui_loader';
+import { reportAsyncFault } from '../runtime_faults';
 import { getSimTime, getSimTimeMs } from '../sim_clock';
 import { gameplayRandom } from '../run_seed';
 import { isArchitectRun, isCampaignRun, isLostSectorRun } from '../journey_layout';
@@ -32,7 +33,7 @@ export function wireStartupCallbacks(): void {
     // After a playtest the hub opens straight onto the Architect Lab; after a Lost Sector, onto its tab.
     game.hudManager.openHub = (mode) => {
         const tab = isArchitectRun() ? 'architect' : isLostSectorRun() ? 'lost' : undefined;
-        void openHubScreenLazy(mode, tab);
+        void openHubScreenLazy(mode, tab).catch((error) => reportAsyncFault('open the Space Base', error));
     };
 
     game.resourceHarvester.onMaterialCollected = (evt) => {

@@ -31,7 +31,8 @@ const browserLaunch = chromePath
 export default defineConfig({
     testDir: './tests',
     // GPU compute parity needs a WebGPU adapter; it has its own config.
-    testIgnore: ['**/gpu/**'],
+    // GPU compute parity and failure injection need a booting WebGPU browser; each has its own config.
+    testIgnore: ['**/gpu/**', '**/hardening/**'],
     timeout: 60_000,
     retries: process.env.CI ? 1 : 0,
     use: {

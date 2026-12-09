@@ -18,6 +18,7 @@ import {
 } from './hud_elements';
 import { HUDScreens } from './hud_screens';
 import { ensureJourneyMap } from '../meta_ui_loader';
+import { reportAsyncFault } from '../runtime_faults';
 import { getJourneyLayout } from '../journey_layout';
 import type { JourneyMapMode, JourneyMapSnapshot } from '../journey_map/types';
 
@@ -529,6 +530,10 @@ export class HUDManager {
                 autoCloseMs: opts?.autoCloseMs,
                 onClose: opts?.onClose
             });
+        }).catch((error) => {
+            // A pause-menu map that never opens must not leave the game paused.
+            opts?.onClose?.();
+            reportAsyncFault('open the journey map', error);
         });
     }
 

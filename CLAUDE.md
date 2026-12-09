@@ -38,7 +38,8 @@ npm run typecheck                 # strict TypeScript check (see baseline ratche
 npm run typecheck:ci              # CI gate: fail only on new errors vs .github/typecheck-baseline.txt
 npm run typecheck:baseline:update # refresh baseline after fixing errors (ratchet down)
 npm run check                     # local gate: braces, env-registry, Math.random, typecheck:ci, unit, replays
-npm run release:validate          # what CI runs: typecheck, check, test:deploy, fresh build
+npm run release:validate          # what CI runs: typecheck, check, test:deploy, fresh build, check:budget
+npm run check:budget              # bundle ceilings vs .github/perf-budget.json (entry/vendor/initial-load gzip, hashed assets)
 npm run test:deploy               # deploy.py unit tests (Python unittest)
 npm run verify:deploy -- --url U  # live URL vs local dist/ (hashes, MIME, headers)
 npm run test:replay               # headless chapter replays (seed + input trace, real sim, no GPU)
@@ -46,6 +47,9 @@ npm run replay:record -- --chapter N  # re-record a replay fixture after an inte
 npm run replay:record -- --endless    # re-record the Endless Dash fixture
 npm run check:math-random         # Math.random gate (gameplay paths must use the run RNG)
 npm run test:smoke                # Playwright smoke test (WebGL path, SwiftShader in CI)
+npm run test:hardening            # failure injection in a real (software-WebGPU) browser: blocked GLB/WASM/chunk, bad storage, audio, device loss
+npm run soak                      # headless 3-cycle six-chapter soak: heap / scene / decoration plateau (no GPU)
+npm run perf:capture -- --url U   # startup, transfer, frame-time, long-task, heap numbers from a real browser (see docs/PERFORMANCE_BUDGETS.md)
 npm run test:gpu-parity           # real WGSL particle integrate vs JS golden (headless Chrome, SwiftShader WebGPU)
 npm run gpu-integrate:record      # re-record tests/fixtures/gpu_integrate/golden.json after a JS integrate change
 ```
@@ -58,6 +62,7 @@ There is no ESLint config. The automated quality gates are:
 - `npm run test:unit` — `node --test` suite under `tests/unit/` (no browser needed)
 - `npm run check:math-random` — `tools/check_math_random.cjs`: no untagged `Math.random()` on spawn/combat/harvest paths; elsewhere a legacy per-file baseline (`.github/math-random-baseline.json`) that only ratchets down. Purely visual calls carry `// visual-only` on the same line
 - `npm run test:replay` — boots the real composition root in Node and replays the committed chapter fixtures (`tests/fixtures/replays/`, chapters 1/4/6 + `endless`) through `stepSimulation`; asserts the end snapshot, `Math.random` independence and 30/60/144 Hz parity. Also flies the Endless coverage smoke (every env key + boss gate), the Architect Lab course fixture (`tests/fixtures/architect/`: two imports must spawn identically) and both Lost Sectors to their finish line. See [docs/DETERMINISM.md](docs/DETERMINISM.md)
+- `npm run check:budget` — `scripts/check-bundle-budget.mjs`: initial-load JS (entry + statically reachable chunks) must stay under `.github/perf-budget.json`; fails on a lazy chunk in the initial load or an unversioned WASM/GLB. Do not add `manualChunks` rules for lazy UI (docs/PERFORMANCE_BUDGETS.md)
 - `npm run check` — local pre-PR gate: brace check + env-registry check + Math.random gate + typecheck ratchet + unit tests + replays
 - `npm run test:smoke` — Playwright WebGPU boot-probe test. Needs a Chrome binary; point `PLAYWRIGHT_CHROME_PATH` at one if it is not on a standard path.
 - GitHub Actions (`.github/workflows/ci.yml`) — `npm ci` and `npm run release:validate` on Node 24 and on the 24.14.1 minimum, a `dist` artifact upload, then a smoke job (currently `continue-on-error`) and an experimental C++ WASM job on PRs to `main`.

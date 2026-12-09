@@ -104,7 +104,8 @@ export class MagneticPlasmaArcsSystem {
         decorationBudget.register('magneticPlasmaArcs', {
             label: 'Magnetic Plasma Arcs',
             category: 'background3d',
-            maxActive: this.arcCount
+            // The instanced buffer's real ceiling: chapter configs scale density past DEFAULT_ARCS.
+            maxActive: MAX_ARCS
         });
 
         this.deactivate();

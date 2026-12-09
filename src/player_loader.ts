@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { shouldSkipGpuBoot } from './webgpu_probe';
+import { showNotice } from './status_notice';
 import { createPlaceholderRocketModel, PLACEHOLDER_ROCKET_NOZZLE_Y } from './pickup_art/placeholder_rocket';
 
 // =============================================================================
@@ -9,6 +10,9 @@ import { createPlaceholderRocketModel, PLACEHOLDER_ROCKET_NOZZLE_Y } from './pic
 // Never calls gltfLoader.load at module import time.
 // Bootstrap calls loadPlayer(scene) after the WebGPU probe (or builds a stub
 // mesh under ?skip_gpu_boot / headless).
+
+/** Content-hashed by the build (`assets/rocket-<hash>.glb`): a new model is a new URL, never a stale cache hit. */
+const ROCKET_GLB_URL = new URL('./assets/rocket.glb', import.meta.url).href;
 
 export let player: THREE.Group | null = null;
 export const gltfLoader = new GLTFLoader();
@@ -103,7 +107,7 @@ export function loadPlayer(
 
     return new Promise<THREE.Group>((resolve) => {
         gltfLoader.load(
-            'rocket.glb',
+            ROCKET_GLB_URL,
             (gltf) => {
                 const rocketModel = gltf.scene;
 
@@ -144,13 +148,21 @@ export function loadPlayer(
                 console.log('🚀 Rocket GLB model loaded successfully!');
                 resolve(tiltGroup);
             },
-            (xhr) => {
-                console.log((xhr.loaded / xhr.total) * 100 + '% loaded');
-            },
+            undefined,
             (error) => {
                 console.error('Error loading rocket GLB model:', error);
                 const fallbackPlayer = createPlaceholderPlayer(targetScene, options?.onReady);
                 console.warn('Using placeholder rocket due to loading error');
+                // Playable, but not what the player expects to see: say so and offer a retry.
+                showNotice({
+                    id: 'rocket-model',
+                    kind: 'warning',
+                    title: 'Rocket model did not load',
+                    message: 'You are flying a simple placeholder rocket. Reload to try the full model again; '
+                        + 'the game is otherwise unaffected.',
+                    actions: [{ label: 'Reload', onClick: () => window.location.reload() }],
+                    dismissible: true
+                });
                 resolve(fallbackPlayer);
             }
         );

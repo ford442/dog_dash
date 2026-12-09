@@ -33,7 +33,13 @@ export function stopGameLoop(): void {
     accumulator = 0;
 }
 
+let firstFrameMarked = false;
+
 function animate(): void {
+    if (!firstFrameMarked) {
+        firstFrameMarked = true;
+        performance.mark('dd:first-frame');
+    }
     // Belt and braces for the frame already queued when the device died.
     if (isWebGpuDeviceLost()) return;
 

@@ -132,129 +132,123 @@ In **dev** or **`?debug`**: open the debug panel (`` ` ``) → **GPU Resources**
 
 Expect owned counts to drop after forced cleanup and stabilize (shared mats/geos remain).
 
-### Manual Chrome GPU memory band
+### Memory plateau (WebGPU)
 
-After a full 6-level run + restart ×2–3, check Chrome Task Manager → **GPU memory**:
+The old "±80 MB of the post-first-run value" figure was a manual WebGL spot-check from before the
+renderer moved to WebGPU. It is retired: **do not assume any fixed band**. Derive it per device:
 
-- Expect **no monotonic climb** across restart cycles beyond ~noise
-- Documented acceptance band (manual spot-check, WebGL path): **within ~±80 MB** of the post-first-run steady value across subsequent restarts (record your machine’s baseline when validating a change)
+1. **Warm-up cycle.** Fly chapters 1 to 6 once. The range of each metric at the end of every chapter
+   is that device's band (heap, `dogDashDiag().gpu.*`, scene objects, decoration occupancy).
+2. **Later cycles.** Fly the journey again. Every later cycle must stay inside the warm-up band plus
+   a tolerance (`max(absolute, 5% of the band maximum)`), and the end-of-cycle value must not rise
+   for `soak.maxMonotonicRunCycles` cycles in a row ([`tests/soak/plateau.ts`](../tests/soak/plateau.ts),
+   thresholds in [`.github/perf-budget.json`](../.github/perf-budget.json) `soak`).
+3. **Where the numbers come from.**
+   - `npm run soak` — the real simulation (composition root, `stepSimulation`, WASM) headless, three
+     cycles, post-GC heap, WASM linear memory, scene geometries/materials/objects and decoration
+     occupancy per chapter. **No GPU**: it proves the JS-side streaming and cleanup plateau, not
+     texture/buffer memory.
+   - `window.dogDashDiag()` — on-demand snapshot in any build (GPU live counts, `renderer.info`
+     geometries/textures, draw calls, decoration budgets vs caps, scene size, pixel ratio).
+   - `npm run perf:capture` — drives a real browser against a URL and records `performance.memory`
+     plus `dogDashDiag()` samples across a gameplay window. Chrome Task Manager's *GPU Process*
+     column is the only way to see GPU memory itself; record it by hand next to the trace.
 
-Headless/cloud cannot render at all (WebGL is deferred — see [RENDERER_FALLBACK.md](RENDERER_FALLBACK.md)); use a real GPU + WebGPU browser for the memory check.
+**Restart cannot retain memory.** `restartRun()` is `location.reload()` (pause menu, game over,
+finish screen), so a "restart cycle" starts from a fresh heap and a fresh GPU device. Growth that
+matters is chapter-to-chapter within one page load. The soak's in-process re-seeding is therefore a
+harsher stress than anything a player can do.
 
-## Systems already on the registrar
-
-| ID | Module | Notes |
-|----|--------|-------|
-| `foliage_scatter` | `level_manager.ts` | Streaming decorative plants |
-| `butterfly_swarm` | `butterfly_swarm.ts` | Fixed 100-instance background pool |
-| `butterfly_escort` | `butterfly_swarm.ts` | ≤20 escort instances |
-| `lunar_lemur` | `LunarLemur.ts` | ≤3 hero perches per level |
-| `dog_cockpit` | `dog_cockpit/procedural_dog.ts` | 1 procedural astronaut dog when the rocket GLB has no armature |
-| `crystal_chimes` | `crystal_chimes.ts` | ≤12 clusters, instanced rods |
-| `wind_chimes` | `wind_chimes.ts` | ≤8 hero mobiles |
-| `nebula_cloud_puffs` | `nebula/nebula_system.ts` | 20 cloud instances (1 layer) |
-| `nebula_energy_motes` | `nebula/nebula_system.ts` | 20 butterfly mote instances |
-| `nebula_ribbons` | `nebula/nebula_system.ts` | 8 ribbon sheets (1 layer, off by default) |
-| `dream_portal` | `dream_portal.ts` | ≤3 bonus-room doors per level |
-| `dream_room_props` | `dream_portal.ts` | Bonus-room contents: instanced toys + jellies + exit ring/lantern |
-| `galactic_core` | `galactic_core.ts` | Single finale backdrop set-piece (4 meshes, additive) |
-| `combo_corridor` | `combo_corridor.ts` | Fixed 40-instance corridor ring `InstancedMesh`; `frustumCulled = false` |
-| `grapple_isles` | `grapple_isles.ts` | 4 parallax-layer `InstancedMesh`es, 20+15+10+5 = 50 fixed; `frustumCulled = false` on all 4 |
-| `sky_rail_terminal_rails` | `sky_rail_terminal.ts` | Fixed 60-instance rail `InstancedMesh`; `frustumCulled = false`. Registered as a separate id from `sky_rail_terminal_terminals` (two structurally distinct meshes) rather than one summed id |
-| `sky_rail_terminal_terminals` | `sky_rail_terminal.ts` | Fixed 10-instance terminal `InstancedMesh`; `frustumCulled = false` |
-| `space_garden` | `space_garden.ts` | Fixed 80-instance orb `InstancedMesh`; `frustumCulled = false` |
-| `bounce_pads` | `bounce_pads.ts` | 50-slot `InstancedMesh` pool; `.count` synced to the config-driven pad count (e.g. 2 in level 4), not the pool size; `frustumCulled = false` |
-| `shooting_stars` | `shooting_stars.ts` | Fixed 25-instance streak `InstancedMesh`; `frustumCulled = false` |
-| `flower_constellations` | `flower_constellations_system.ts` (wraps `flower_constellations/manager.ts`) | Non-instanced: `Math.floor(15 * densityMultiplier)` flower groups, each several individual meshes. `level_config.ts` only ever passes `true` (multiplier 1.0) for this flag, so 15 is the real observed max, not a guess |
-| `cloud_castles` | `cloud_castles_system.ts` (wraps `cloud_castles/castle_manager.ts`) | Organic spawn/despawn via `maintainCastles()` / `cleanupFarCastles()`, bookkept with `reportSpawn`/`reportDestroy` per castle (not `syncCount`) — the code enforces only a floor (≥3 ahead, ≥2 background-layer behind), not a ceiling, so 20 is a generous documented estimate, not a derived maximum. Each castle is a `THREE.Group` of ~15 individual meshes, not instanced |
-| `aerial_guard_patrol` | `aerial_guard_patrol.ts` | 20-slot drone + searchlight `InstancedMesh` pool (two meshes, tracked as one id); `.count` synced to the config-driven zone count (e.g. 3 in level 4); `frustumCulled = false` |
-| `time_shift_zones` | `time_shift_zones.ts` | `InstancedMesh` rebuilt per activation, one instance per configured zone (2 is the max across `level_config.ts`, in level 4); `frustumCulled = false` |
-| `wind_currents` | `wind_currents.ts` | One `InstancedMesh` **per zone**, `Math.max(10, Math.floor(width * height / 10))` instances each, summed across zones — see "Wind currents: a hidden instance cost" below; `frustumCulled = false` on every zone mesh |
-| `singing_geodes` | `singing_geodes.ts` | 80-slot `InstancedMesh` pool; `.count`/live-instance array synced to the density-driven count (level configs use 15, 20), not the pool size; `frustumCulled = false` |
-
-### Wind currents: a hidden instance cost
-
-`wind_currents.ts` builds one `InstancedMesh` per configured zone, sized
-`Math.max(10, Math.floor(zone.width * zone.height / 10))`. Level 2's
-`windCurrents` entry (`level_config.ts`) configures two 200×20 zones, each
-producing `Math.floor(200 * 20 / 10) = 400` instances — **800 instances total**
-for a system whose flag name gives no hint of that cost. This was flagged
-during the decoration-budget audit specifically because it's easy to add a
-new `windCurrents` zone (or widen an existing one) without realizing the
-instance count scales with `width * height`, not with an obvious "how many
-things" knob. If a future level widens or adds zones, re-check this sum —
-`docs/PERFORMANCE_BUDGETS.md`'s registrar entry (`wind_currents`, `maxActive:
-800`) will start reporting "over budget" in the debug panel as a signal, but
-the underlying render cost (and any downstream animation-loop work per
-instance) grows immediately, before that panel is ever opened.
-
-### `frustumCulled` — when `false` is correct, and the one exception
-
-Every one of the systems above (and most of the existing registrar) sets
-`mesh.frustumCulled = false` on its `InstancedMesh`. This is deliberate, not
-an oversight: Three.js computes an `InstancedMesh`'s culling bounds once from
-its base geometry and the instances' transforms, but these are
-camera-relative wrapping/parallax systems — they reposition individual
-instances every frame (`setMatrixAt` in the wrap/scroll logic) without
-recomputing that bounding volume, so the built-in frustum test can cull
-instances that are actually on-screen (or fail to cull ones that aren't) as
-they scroll past the wrap boundary. Disabling culling and relying on the
-system's own streaming/wrap logic to keep the active set reasonable is the
-correct trade-off for anything that manages its own positioning this way.
-
-Static, non-wrapping meshes should leave the default (`frustumCulled = true`)
-alone — the one deliberate counterexample in the codebase is
-`src/chroma_shift.ts:214`, which explicitly sets `frustumCulled = true` on
-its rock `InstancedMesh`: those instances are placed once (`.count` starts at
-0 and grows as rocks are revealed, but placed instances don't get
-repositioned every frame the way a wrap/parallax layer does), so the default
-per-instance culling behaves correctly and there's no reason to pay for
-rendering off-screen rocks.
-
-## Related files
-
-- `src/decoration_budget.ts` — registry, helpers, overlay
-- `src/debug_system.ts` — FPS + system toggles (`\` key)
-- `src/gpu_resources.ts` — `markShared` / `retainMaterial` / `disposeMaterialIfOwned`
-- `src/utils.ts` — ownership-aware `disposeObject`
-- `src/gpu_leak_detector.ts` — debug GPU counters + force cleanup
-- `src/level_config.ts` — per-level density knobs
 - `src/candy_materials.ts` — `trackMaterial` / `cacheKey` / `estimateCandyMaterialCost` / `disposeCandyMaterial`
 
 ## JavaScript bundle budgets (production)
 
-Vite splits the production build so the title screen does not download post-title meta UI, victory/tutorial implementations, or later-level modules. Vendor + named domain chunks use `manualChunks` in [`vite.config.ts`](../vite.config.ts); level systems use per-module dynamic `import()` from [`src/level_systems_loader.ts`](../src/level_systems_loader.ts) / [`src/level_env_registry.ts`](../src/level_env_registry.ts); hub / journey / bestiary / victory / tutorial use [`src/meta_ui_loader.ts`](../src/meta_ui_loader.ts).
+Enforced by [`scripts/check-bundle-budget.mjs`](../scripts/check-bundle-budget.mjs) (`npm run check:budget`,
+run by `release:validate` and therefore CI) against [`.github/perf-budget.json`](../.github/perf-budget.json).
+Sizes are gzip kB as `vite build` prints them (zlib default level, rounded half-up from exact bytes).
+"Initial load" is the entry script plus every chunk it reaches through **static** imports, which is what
+a cold title screen must download. Lazy chunks reached through `import()` are not counted.
+
+| Budget | Ceiling | Measured (Release 4) | Before (`f546e69`) |
+|--------|--------:|---------------------:|-------------------:|
+| Entry chunk gzip | 215.0 | 214.96 | 176.57 |
+| `three` vendor gzip | 331.7 | 331.70 | 331.70 |
+| **Initial JS total gzip** | **563.5** | **563.14** | **599.07** |
+| Initial JS requests | 3 | 3 | 7 |
+| Largest initial chunk raw | 1190 kB | 1188.06 | 1188.06 |
+| `optimized-*.wasm` raw | 13 kB | 12.03 | 12.03 |
+| `rocket-*.glb` raw | 702 kB | 701.04 | 701.04 |
+
+**Reviewed exception: entry gzip.** The issue's no-regression ceiling for the entry was 176.47 kB;
+`f546e69` was already at 176.57. The entry is now 214.96 kB because four chunks that the old
+`manualChunks` rules wrongly made eager were folded into it (below). The metric that tracks what a
+player downloads, **initial JS total, fell 35.9 kB gzip (-6.0%) and the initial request count fell
+from 7 to 3** even after adding the hardening code in this release (about 4 kB gzip of notices,
+fault reporting, build identity, lifecycle and persistence recovery). The exception needs a
+maintainer's explicit approval in review; it is not self-granting. Lower a ceiling whenever you
+shrink something; raise one only with the same kind of written exception.
+
+### Why the old `manualChunks` rules were removed
+
+The previous config assigned `hub_screen`, `journey_map`, `victory_system` and `tutorial_system` to
+named chunks "so they load lazily". Rollup also pulls every module that is *only reachable from a
+manual chunk's modules* into that chunk, so shared code (`game_runtime`, `wasm_loader`,
+`spatial_index`, `webgpu_probe`, `space_friends`, `dog_cockpit`, `collectibles`, ...) landed in
+`meta-ui` and `tutorial`, the entry imported those chunks statically, and a cold visit
+`modulepreload`ed all six (`three`, `journey-map`, `meta-ui`, `tutorial`, `victory`, `audio`).
+Checked with a module-graph trace: the lazy groups themselves were **not** statically reachable from
+the entry; the chunk rules were what made them eager. With only `three` and `audio` pinned, Rollup
+splits on the real `import()` boundaries and `hub_integration`, `journey_map`, `victory_system` and
+`tutorial_system` are separate chunks fetched when first used.
+
+Do **not** add a `manualChunks` rule for lazy UI again. `check:budget` fails if a chunk matching
+`forbiddenInInitialLoad` shows up in the initial load.
 
 ### Cold-load chunks (title screen)
 
-| Chunk | Role | Typical size (minified) | Notes |
-|-------|------|-------------------------|-------|
-| `index-*.js` | Boot, HUD shell, L1 loop, décor/manager stubs | **~413 KB** raw / **~113 KB gzip** (was ~774 / ~212) | Meets &lt;120 KB gzip budget; raw stretch &lt;350 KB still open |
-| `three-*.js` | Three.js + WebGPU/TSL | ~1.53 MB | Cached vendor; keep separate |
-| `audio-*.js` | Procedural audio | ~57 KB | Cached vendor split |
-| `meta-ui-*.js` | Hub / crafting / bestiary UI | ~59 KB | On hub / bestiary open |
-| `journey-map-*.js` | Journey map overlay | ~34 KB | On map open |
-| `victory-*.js` | Victory celebration | ~35 KB | First gameplay click |
-| `tutorial-*.js` | Tutorial system | ~117 KB | First gameplay click |
-| `game_managers_impl-*.js` | Friends / flora / candy / butterfly | ~43 KB | First gameplay click (`ensureGameManagers`) |
-| `clouds-*.js` | CloudSystem TSL layers | ~9 KB | First gameplay click |
+| Chunk | Role | Size (minified) | Notes |
+|-------|------|-----------------|-------|
+| `index-*.js` | Boot, HUD shell, game loop, level manager, shared gameplay code | 742 kB raw / 214.96 kB gzip | Over the original 176.47 kB ceiling by a reviewed exception (above) |
+| `three-*.js` | Three.js + WebGPU/TSL | 1,188 kB raw / 331.70 kB gzip | Cached vendor; pinned by `manualChunks` |
+| `audio-*.js` | Procedural audio | 76 kB raw / 16.5 kB gzip | Statically imported by the game systems, so eager |
 
-**Title Network:** only `index` + `three` + `audio`. Do **not** download `meta-ui`, `journey-map`, `victory`, `tutorial`, `game_managers_impl`, `clouds`, `boss_*`, `industrial_*`, or `aquatic_*` until those flows open / levels load.
+Title network is exactly those three scripts, plus `optimized-<hash>.wasm` (12 kB) on the
+critical path and `rocket-<hash>.glb` (701 kB) fetched without blocking the title.
 
-WASM collision (`public/build/optimized.wasm`, ~3 KB) stays on the critical path.
+### Lazy chunks (dynamic import)
 
-### Named async chunks (`manualChunks` + dynamic import)
+| Chunk | Modules | When loaded |
+|-------|---------|-------------|
+| `hub_integration` / `hub_screen` | Space Base hub, crafting, bestiary UI | Hub open / bestiary key (`meta_ui_loader`) |
+| `journey_map` | Journey map overlay | Map open |
+| `victory_system` | Victory celebration | First gameplay click (`ensureGameplayReady`) |
+| `tutorial_system` | Tutorial UI | Same gate |
+| `game_managers_impl`, `clouds`, level systems | Friends / flora / candy / clouds, per-level décor | Same gate / per-level |
+| `diagnostics` | `window.dogDashDiag()` collector | When called |
 
-| Chunk id | Modules | When loaded |
-|----------|---------|-------------|
-| `meta-ui` | `hub_screen`, `hub_integration`, `crafting_system`, `bestiary` (UI) | Hub open / bestiary key |
-| `journey-map` | `journey_map/**` | Journey map overlay |
-| `victory` | `victory_system/**` except `victory_state` | First gameplay click (`ensureGameplayReady`) |
-| `tutorial` | `tutorial_system/**` except `persistence` | Same gate as victory |
-| *(dynamic)* | `game_managers_impl` (friends / flora / candy / butterfly) | Same gate |
-| *(dynamic)* | `clouds/**`, pastel nebula, asteroid field, liquid metal, … | Same gate / per-level |
+### Assets: content-hashed, never fetched by a fixed name
 
-Eager helpers kept out of those chunks on purpose: `bestiary_data`, `crafting_constants`, `hub_pending_chapter`, `journey_progress`, `victory_system/victory_state`, `tutorial_system/persistence`.
+`optimized.wasm` and `rocket.glb` used to be requested as `./build/optimized.wasm` and `rocket.glb`.
+The host caches `.wasm`/`.glb` for two days, so after an in-place deploy a returning browser could
+pair a new `index.html` with an old binary, or the reverse. Both are now referenced with
+`new URL(..., import.meta.url)` and emitted as `assets/optimized-<hash>.wasm` / `assets/rocket-<hash>.glb`.
+`vite.config.ts` removes the unversioned copy that `publicDir` also writes and moves the source map
+next to the hashed binary (where the `.wasm`'s `sourceMappingURL` points); `check:budget` and
+`verify:deploy` fail on an unversioned copy. `rocket.glb` moved from `public/` to `src/assets/`, and the
+two unreferenced 162 kB images (`rocket.jpg`, `concept.jpg`) moved to `docs/media/` so they no longer ship.
+
+### Not done, with the reason
+
+- **`rocket.glb` textures.** Two embedded 2048x2048 JPEGs are 389 kB of the 701 kB model; at ~2 world
+  units tall that is far more than the rocket needs. Re-encoding changes approved visuals, and this
+  work had no WebGPU hardware to re-run the visual spot-check, so it is left as a measured candidate.
+- **Entry code that only gameplay needs** (`pickup_art/powerup_rigs` 35 kB, `hazard_art`, `hud_system`,
+  ...) could move behind `ensureGameplayReady`. That is a refactor of code the replay fixtures pin;
+  it needs its own change and a replay re-record check, not a blind chunk rule.
+- **`dream_portal_update.ts` warning** (static from `loop_world`/`startup`, dynamic from
+  `env_manifest`): the module is on the per-frame path, so it belongs in the entry whatever the
+  dynamic import says. Making it lazy saves nothing; the warning stays visible rather than being
+  silenced or the limit raised.
 
 ### Per-level async chunks
 
@@ -287,9 +281,34 @@ Slingable prototype props load in the background after first click via `ensureSl
 
 ### Measure
 
-1. `npm run build` — inspect the chunk list; title sync path is `index` + `three` + `audio` only.
-2. Record raw + gzip: `gzip -c dist/assets/index-*.js | wc -c`.
-3. `npm run preview`, Network → JS: title load should show `index` + `three` + `audio` only; open hub/journey → meta chunks; later levels pull modules at prefetch / transition.
-4. In-game: debug FPS panel (`` ` ``).
+1. `npm run build && npm run check:budget` — prints entry / vendor / initial totals against the ceilings.
+2. `npm run preview`, Network → JS: the title load shows `index` + `three` + `audio` only; opening the hub
+   or journey map pulls their chunks; later levels pull modules at prefetch / transition.
+3. On a device: `npm run perf:capture -- --url <url> --tier desktop|constrained --check`
+   (startup marks, transfer, frame-time percentiles, long tasks, heap, resource counts, warm-cache visit).
+4. In-game: debug FPS panel (`` ` ``) and `await dogDashDiag()` in the console.
 
-Configuration: [`vite.config.ts`](../vite.config.ts). Lazy wiring: [`src/level_systems_loader.ts`](../src/level_systems_loader.ts), [`src/meta_ui_loader.ts`](../src/meta_ui_loader.ts). Loop spawn predicates without pulling heavy managers: [`src/level_spawn_rules.ts`](../src/level_spawn_rules.ts).
+## Per-device budgets (Release 4)
+
+Declared in [`.github/perf-budget.json`](../.github/perf-budget.json) `devices`, checked by
+`perf:capture --check`. They were set before optimizing, from the issue's targets.
+
+| | Reference desktop | Constrained device |
+|---|---|---|
+| Hardware | discrete/recent integrated GPU, AC power, 1920x1080 @ DPR 1 | mid-range phone/tablet or low-power laptop, 390x844 @ DPR 2-3, 4x CPU throttle, slow 4G |
+| Frame time p95 | **<= 16.7 ms** | **<= 33.3 ms** |
+| Frame time p99 | <= 25 ms | <= 50 ms |
+| Long tasks > 50 ms | <= 6 / min | <= 20 / min |
+| Time to title (boot complete) | <= 2.5 s | <= 6 s |
+| Time to playable (click -> run started, from navigation start) | <= 4.5 s | <= 11 s |
+| Initial transfer | <= 1.5 MB | <= 1.5 MB |
+| JS heap growth after warm-up (20 min) | <= 40 MB | <= 40 MB |
+| Console / page / network errors in a normal flow | 0 | 0 |
+| Decoration budgets over cap | 0 | 0 |
+
+The runtime already adapts to a constrained device (dynamic pixel ratio from 1 s FPS samples,
+object density 25-100%), so the constrained tier is judged with that on. A tier that needs a different
+number must be justified here in writing and in the sign-off, with the measurement that supports it.
+
+**A software renderer is never evidence for these rows.** `perf:capture` marks SwiftShader or fallback
+adapters `softwareRenderer: true` and reports the frame-time rows as SKIP (not PASS).
