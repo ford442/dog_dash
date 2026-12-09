@@ -59,7 +59,18 @@ const track = (page) => {
     return seen;
 };
 const build = (page) => page.evaluate(async () => (await window.dogDashDiag?.())?.build ?? null);
-const boot = (page) => page.waitForFunction(() => performance.getEntriesByName('dd:boot-complete').length > 0, undefined, { timeout: 180_000 });
+// The test host's proxy intermittently stalls a connection for a minute (HTTP 503 "upstream connect
+// error"); a stalled boot is retried with a reload rather than reported as a release problem.
+const booted = () => performance.getEntriesByName('dd:boot-complete').length > 0;
+async function boot(page) {
+    for (let attempt = 1; ; attempt++) {
+        try { return await page.waitForFunction(booted, undefined, { timeout: 60_000 }); } catch (error) {
+            if (attempt >= 4) throw error;
+            console.log(`        (boot stalled on the host, reloading, attempt ${attempt + 1}/4)`);
+            await page.reload();
+        }
+    }
+}
 
 // ── before: the old tab, on release A ────────────────────────────────────────
 // Software WebGPU (SwiftShader) destroys the device as soon as frames render, which would put every
