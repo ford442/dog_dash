@@ -17,6 +17,7 @@ const { values } = parseArgs({
         url: { type: 'string' },
         dist: { type: 'string', default: 'dist' },
         'allow-dirty': { type: 'boolean', default: false },
+        concurrency: { type: 'string', default: '4' },
     },
 });
 if (!values.url) {
@@ -44,9 +45,21 @@ const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const failures = [];
 const fail = (message) => failures.push(message);
 
-async function get(url, options) {
-    const response = await fetch(url, options);
-    return { response, body: Buffer.from(await response.arrayBuffer()) };
+// The host resets connections and answers 503 under bursts. A *transient* failure (network error or
+// 5xx) is retried with backoff and counted; a 404, a hash mismatch or a persistent 5xx still fails.
+let transientRetries = 0;
+async function get(url, options, attempts = 5) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            const response = await fetch(url, options);
+            const body = Buffer.from(await response.arrayBuffer());
+            if (response.status < 500 || attempt >= attempts) return { response, body };
+        } catch (error) {
+            if (attempt >= attempts) throw new Error(`${url}: ${error.cause?.code ?? error.message} after ${attempts} attempts`);
+        }
+        transientRetries += 1;
+        await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** (attempt - 1)));
+    }
 }
 
 const live = await get(new URL(`version.json?t=${Date.now()}`, base));
@@ -60,10 +73,13 @@ if (!live.response.ok) {
 }
 
 const entries = Object.entries(local.files);
+const batch = Math.max(1, Number(values.concurrency) || 4);
 let matched = 0;
-for (let i = 0; i < entries.length; i += 8) {
-    await Promise.all(entries.slice(i, i + 8).map(async ([rel, expected]) => {
-        const { response, body } = await get(new URL(rel, base));
+for (let i = 0; i < entries.length; i += batch) {
+    await Promise.all(entries.slice(i, i + batch).map(async ([rel, expected]) => {
+        let result;
+        try { result = await get(new URL(rel, base)); } catch (error) { return fail(`${rel}: ${error.message}`); }
+        const { response, body } = result;
         if (response.status !== 200) return fail(`${rel}: HTTP ${response.status}`);
         if (sha256(body) !== expected.sha256) return fail(`${rel}: content differs from the local artifact`);
         const type = response.headers.get('content-type') ?? '';
@@ -72,7 +88,7 @@ for (let i = 0; i < entries.length; i += 8) {
         matched += 1;
     }));
 }
-console.log(`${matched}/${entries.length} files match by SHA-256 and MIME type`);
+console.log(`${matched}/${entries.length} files match by SHA-256 and MIME type${transientRetries ? ` (${transientRetries} transient host errors retried)` : ''}`);
 
 // The bare folder URL is what players type. Compare the text a browser would
 // decode, not the bytes: a directory index may be served with another charset.
